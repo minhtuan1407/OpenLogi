@@ -180,13 +180,15 @@ hires_wheel = false
 [devices."unit:6be9d300".links."direct:046d:c08d".overrides]
 dpi = 800
 
-# Linux Bluetooth ProtoArc EM11 NL: copy under the mouse's own device key.
+# Linux Bluetooth ProtoArc EM11 NL with Lift-style horizontal scrolling.
+# Use these settings under the existing device key for your mouse.
 [devices."serial:protoarc-example".host_pointer]
 pointer_speed = 100
 scroll_speed = 100
 reverse_scroll = false
 precision_speed = 50
-precision_button = "forward"
+# Optional precision hold. Omit to keep precision mode off.
+# precision_button = "forward"
 # Optional. Set sensor_dpi to the physical level selected on the mouse.
 # [devices."serial:protoarc-example".host_pointer.calibration]
 # sensor_dpi = 1600
@@ -194,10 +196,11 @@ precision_button = "forward"
 
 [devices."serial:protoarc-example".bindings]
 Back = { click = "MouseBack", wheel = "HorizontalScroll" }
+Forward = { click = "MouseForward", wheel = "HorizontalScroll" }
 
 # Optional labels for the physical channel button, saved on this computer.
-[devices."serial:protoarc-example".host_channel_labels]
-bluetooth_1 = "Desk"
+# [devices."serial:protoarc-example".host_channel_labels]
+# bluetooth_1 = "Desk"
 
 # Global function-key remapping, independent of a device.
 [keyboard.bindings]

@@ -29,6 +29,23 @@ Build the agent and desktop from the same checkout of this fork. The Linux
 The [input permissions](../packaging/linux/udev/70-openlogi.rules) let the
 signed-in desktop user remap the mouse.
 
+### Match the Logitech Lift
+
+On the ProtoArc, select **Pointer → Scrolling → Horizontal scroll → Both**.
+Hold either thumb button and turn the wheel to scroll sideways. Release it for vertical scrolling.
+A tap still goes Back or Forward. Logitech enables this shortcut by default on the Lift. [Logitech Lift guide](https://support.logi.com/hc/en-us/articles/5127047425303-Getting-Started-LIFT-Vertical-Ergonomic-Mouse)
+
+To reproduce this profile on another Linux computer, pair the mouse and select **Both** there.
+The **ProtoArc** section of the [configuration example](config.example.toml) also shows the two bindings, 100% pointer and wheel speed, and ordinary scroll direction. Precision hold and DPI calibration are off in that profile.
+
+| Lift function | What the Bluetooth ProtoArc supports |
+| --- | --- |
+| Assignable buttons | OpenLogi can remap Back, Forward and the wheel click, including gestures and the Actions Ring. The separate DPI button changes the physical sensor setting and sends no button event to Linux. |
+| Sensor DPI and presets | The mouse selects 1000, 1600 or 2400 DPI. After you tell OpenLogi which level you selected, it can scale movement and switch software presets on this computer. [ProtoArc button guide](https://www.protoarc.com/pages/faq-em11-nl-em11) |
+| Fast wheel scrolling | The Lift has a magnetic SmartWheel. The ProtoArc has a notched wheel. **Glide after a quick scroll** can extend scrolling in software. [Logitech Lift guide](https://support.logi.com/hc/en-us/articles/5127047425303-Getting-Started-LIFT-Vertical-Ergonomic-Mouse) · [ProtoArc wheel guide](https://www.protoarc.com/pages/faq-em11-nl-em11) |
+| Easy-Switch and Flow | The ProtoArc switches computers with its underside button. OpenLogi can store channel labels locally. Reading the active slot and automatic handoff to another computer are unavailable. |
+| Battery level and USB receiver | The tested ProtoArc exposes no battery reading over Bluetooth. OpenLogi’s custom controls apply to Bluetooth on Linux. The 2.4 GHz receiver is outside this driver's support. |
+
 ## Prerequisites
 
 - **Quit Solaar** (or any other Logitech manager) before starting OpenLogi — the
