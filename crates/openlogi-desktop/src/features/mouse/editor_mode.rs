@@ -411,6 +411,8 @@ impl Selection {
 /// from the default.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct PickerDrafts {
+    /// This picker edits the independent long action of a host mouse button.
+    pub long_press: bool,
     pub shortcut_mode: ShortcutMode,
     pub wheel_direction: ThumbwheelDirection,
     pub invalid: InvalidDrafts,

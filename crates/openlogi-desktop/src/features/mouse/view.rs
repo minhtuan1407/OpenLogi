@@ -347,9 +347,25 @@ impl MouseModelView {
         opening: bool,
     ) {
         if opening {
+            if self.mode.drafts().is_some_and(|drafts| drafts.long_press) {
+                self.close_action_picker();
+            }
             self.open_action_picker(window, cx);
         } else {
             self.close_action_picker();
+        }
+    }
+
+    pub(super) fn toggle_long_press_picker(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        opening: bool,
+    ) {
+        self.close_action_picker();
+        if opening {
+            self.open_action_picker(window, cx);
+            self.edit_picker_drafts(|drafts| drafts.long_press = true);
         }
     }
 
@@ -404,11 +420,13 @@ impl MouseModelView {
     fn action_picker_context<'a>(&'a self, view: &'a Entity<Self>) -> ActionPickerContext<'a> {
         let drafts = self.mode.drafts().copied();
         let PickerDrafts {
+            long_press,
             shortcut_mode,
             wheel_direction,
             invalid,
         } = drafts.unwrap_or_default();
         ActionPickerContext {
+            long_press,
             open: self.mode.tap_disclosed(),
             search: &self.action_search,
             shortcut_input: &self.custom_shortcut_input,

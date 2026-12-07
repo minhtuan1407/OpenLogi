@@ -40,13 +40,30 @@ const SESSION_GRACE: Duration = Duration::from_secs(3);
 /// session opened.
 pub const SESSION_LIFETIME: Duration = DISPLAY_LIFETIME.saturating_add(SESSION_GRACE);
 
-/// How long the trigger must stay down after the ring opens for its release
-/// to choose.
+/// How long a direct trigger must stay down after the ring opens for its release
+/// to choose. A long-press binding has already qualified when it opens the ring.
 ///
 /// A shorter press is a click: the ring stays open for the pointer to pick a
 /// slot, so a hand still moving the mouse as it clicks cannot run an action
 /// it only passed over.
 pub const HOLD_TO_CHOOSE: Duration = Duration::from_millis(250);
+
+/// The physical press that opened a ring, and whether it already crossed its hold threshold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActionRingTrigger {
+    /// The button opened the ring on its down edge. A quick tap stays open.
+    Direct(u64),
+    /// The button opened the ring when its independent long action fired.
+    LongPress(u64),
+}
+
+impl ActionRingTrigger {
+    pub(crate) const fn sequence(self) -> u64 {
+        match self {
+            Self::Direct(sequence) | Self::LongPress(sequence) => sequence,
+        }
+    }
+}
 
 /// Immutable input used to open one ring session.
 pub struct ActionRingSessionSpec {
@@ -101,7 +118,7 @@ pub enum ActionRingRelease {
 struct Session {
     invocation: ActionRingInvocation,
     device_key: String,
-    trigger: Option<u64>,
+    trigger: Option<ActionRingTrigger>,
     haptic_route: Option<DeviceRoute>,
     actions: BTreeMap<ActionRingSlot, Action>,
     hovered: Option<ActionRingSlot>,
@@ -187,7 +204,7 @@ impl ActionRingManager {
     pub fn begin_for_trigger(
         &self,
         spec: ActionRingSessionSpec,
-        trigger: Option<u64>,
+        trigger: Option<ActionRingTrigger>,
     ) -> ActionRingInvocation {
         let session_id = self.next_session.fetch_add(1, Ordering::Relaxed);
         let mut actions = BTreeMap::new();
@@ -350,8 +367,8 @@ impl ActionRingManager {
 
     /// The trigger that opened the showing ring was released.
     ///
-    /// Released within [`HOLD_TO_CHOOSE`] it was a click, and the ring stays
-    /// open. Held longer, the release chooses: the highlighted slot runs, and
+    /// Releasing a direct trigger within [`HOLD_TO_CHOOSE`] leaves the ring
+    /// open. After a hold, the highlighted slot runs on release, and
     /// with none highlighted the ring closes. Only the first release after a
     /// ring opens counts.
     pub fn release(&self) -> ActionRingRelease {
@@ -363,15 +380,15 @@ impl ActionRingManager {
     pub fn release_for_trigger(&self, trigger: Option<u64>) -> ActionRingRelease {
         let mut state = self.state();
         self.expire_and_publish(&mut state);
-        let Some(session) = state
-            .active
-            .as_mut()
-            .filter(|session| session.trigger_held && session.trigger == trigger)
-        else {
+        let Some(session) = state.active.as_mut().filter(|session| {
+            session.trigger_held && session.trigger.map(ActionRingTrigger::sequence) == trigger
+        }) else {
             return ActionRingRelease::Kept;
         };
         session.trigger_held = false;
-        if session.opened_at.elapsed() < HOLD_TO_CHOOSE {
+        if !matches!(session.trigger, Some(ActionRingTrigger::LongPress(_)))
+            && session.opened_at.elapsed() < HOLD_TO_CHOOSE
+        {
             return ActionRingRelease::Kept;
         }
         let Some(session) = state.active.take() else {
@@ -550,9 +567,9 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_stale_physical_release_cannot_choose_another_mouses_ring() {
         let manager = ActionRingManager::default();
-        manager.begin_for_trigger(spec(), Some(3));
+        manager.begin_for_trigger(spec(), Some(ActionRingTrigger::Direct(3)));
         manager.dismiss_active().unwrap();
-        let invocation = manager.begin_for_trigger(spec(), Some(7));
+        let invocation = manager.begin_for_trigger(spec(), Some(ActionRingTrigger::Direct(7)));
         manager
             .hover(invocation.session_id, ActionRingSlot::Right)
             .unwrap();

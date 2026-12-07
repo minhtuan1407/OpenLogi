@@ -305,7 +305,9 @@ fn protoarc_ring_opens_on_down_for_its_own_device_and_only_its_release_can_choos
     worker.handle(next());
     assert_eq!(
         ring.try_recv(),
-        Ok(ActionRequest::ActionsRingTriggerReleased { trigger })
+        Ok(ActionRequest::ActionsRingTriggerReleased {
+            trigger: trigger.sequence()
+        })
     );
     hooks.write().unwrap().host_mice = profiles;
     assert_eq!(edge(true), EventDisposition::Suppress);

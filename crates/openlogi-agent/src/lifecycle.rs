@@ -27,7 +27,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt as _;
-use openlogi_agent_core::action_ring::ActionRingRelease;
+use openlogi_agent_core::action_ring::{ActionRingRelease, ActionRingTrigger};
 use openlogi_agent_core::backlight_overlay::BacklightOverlayManager;
 use openlogi_agent_core::event_monitor::EventMonitor;
 use openlogi_agent_core::observable::ObservableState;
@@ -642,7 +642,11 @@ impl Running {
         }
     }
 
-    async fn begin_action_ring(&self, device_key: Option<&str>, trigger: Option<u64>) {
+    async fn begin_action_ring(
+        &self,
+        device_key: Option<&str>,
+        trigger: Option<ActionRingTrigger>,
+    ) {
         // A second trigger press while the ring is showing closes it.
         if let Some(dismissed) = self.inputs.ring.dismiss_active() {
             self.ring_haptics.end_session(dismissed);

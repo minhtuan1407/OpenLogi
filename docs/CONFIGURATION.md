@@ -179,8 +179,9 @@ For a Linux Bluetooth ProtoArc EM11 NL, the `host_pointer` table stores its
 `precision_speed` accepts 10 to 90 percent of normal speed (default 50).
 The **Buttons** and **Pointer** tabs both edit the same horizontal wheel bindings.
 Either thumb button can hold the wheel and a tap keeps its usual click.
-A button assigned to gestures, a long press, or an action that needs its
-press and release can use those edges even when it is also the precision button.
+A thumb button can handle both precision movement and horizontal scrolling.
+Assigning gestures, a long press, or an action such as Actions Ring to that button
+in the default profile clears its pointer holds. The other thumb keeps its settings.
 
 To use software DPI, select the current physical sensor setting in **Pointer**.
 The **Physical DPI setting** and **Effective DPI** controls save
@@ -756,10 +757,17 @@ report an instantaneous button pulse falls back to `short`. `long` may itself
 be a `HoldShortcut`, in which case its chord stays down from the 500 ms
 threshold until the physical release.
 
-Long-press pairs currently apply to global device `bindings` and are authored
-in TOML. The GUI presents their `short` action; changing that button in the GUI
-replaces the whole pair with the selected single action. `per_app_bindings` and
-`keyboard.bindings` remain single-action maps.
+Long-press pairs apply to global device `bindings`. On a Bluetooth ProtoArc,
+open **Buttons**, select Middle Click, Back or Forward in the default profile,
+then choose **Long press**. The **Tap** assignment stays in place. To remove the
+hold, open **Long press** and select **Clear**. Selecting **Do Nothing** instead
+keeps the pair and suppresses the tap when you hold the button.
+A held shortcut or DPI shift needs the physical press and release. Assign it
+to **Long press**, or use it alone on the button.
+If **Long press** opens the Actions Ring, release over a highlighted slot to run it immediately.
+You can also author either action in TOML. Editing a pair’s short action in the
+GUI preserves its long action. An application override replaces both actions
+with a single action for that app. `keyboard.bindings` remains a single-action map.
 
 A wheel-hold binding on `Back` or `Forward` turns the main scroll wheel into a
 virtual thumb wheel while the button is held, as Logi Options+ offers on mice

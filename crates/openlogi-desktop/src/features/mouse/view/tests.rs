@@ -5,8 +5,8 @@ use gpui::{
     Entity, KeyBinding, KeyDownEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext,
     actions, size,
 };
-use openlogi_core::binding::default_binding;
-use openlogi_core::config::Config;
+use openlogi_core::binding::{Binding, LongPressBinding, default_binding};
+use openlogi_core::config::{Config, ConfigFile};
 
 use super::ShortcutError::{ShiftedSymbol, Unrecognized};
 use super::*;
@@ -16,7 +16,7 @@ use crate::features::mouse::leader_lines::Side;
 use crate::features::mouse::thumbwheel::ThumbwheelDirection;
 use crate::services::assets::AssetResolver;
 use crate::services::i18n::LOCALE_LOCK;
-use crate::state::Sources;
+use crate::state::{ConfigPersistence, Sources};
 
 fn install_app_state(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -47,6 +47,20 @@ fn click_picker_control(cx: &mut VisualTestContext, selector: &'static str) {
     let bounds = cx.debug_bounds(selector).expect(selector);
     cx.simulate_click(bounds.center(), Modifiers::default());
     cx.update(|window, cx| window.draw(cx).clear(cx));
+}
+
+fn pick_filtered_action(
+    cx: &mut VisualTestContext,
+    view: &Entity<MouseModelView>,
+    search: &'static str,
+    row: &'static str,
+) {
+    view.update_in(cx, |view, window, cx| {
+        view.action_search
+            .update(cx, |input, cx| input.set_value(search, window, cx));
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    click_picker_control(cx, row);
 }
 
 /// Press `key` with Cmd+Shift held, in the order GPUI's platforms report a
@@ -83,28 +97,35 @@ fn assert_forward_binding(cx: &mut VisualTestContext, expected: &Action) {
     });
 }
 
-#[gpui::test]
-fn protoarc_button_picker_saves_a_host_action(cx: &mut TestAppContext) {
-    use crate::state::tests::protoarc_mouse;
-
-    let _locale = LOCALE_LOCK.lock().unwrap();
-    rust_i18n::set_locale("en");
+fn protoarc_buttons(
+    cx: &mut TestAppContext,
+    config: Config,
+    persistence: ConfigPersistence,
+) -> (DeviceKey, Entity<MouseModelView>, &mut VisualTestContext) {
     cx.update(gpui_kit::init);
-    install_app_state(cx);
-    cx.update(|cx| {
-        AppState::apply(cx, |state| {
-            state.refresh_inventories(&[], &[protoarc_mouse()], &AssetResolver::new(), &[])
+    let key = cx.update(|cx| {
+        let (commands, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let resolver = AssetResolver::new();
+        let state = cx.new(|_| {
+            AppState::new(Sources {
+                standalone: &[crate::state::tests::protoarc_mouse()],
+                persistence,
+                ..Sources::in_memory(config, &resolver, commands)
+            })
         });
-        AppState::apply(cx, |state| {
-            let index = state
-                .devices()
-                .iter()
-                .position(DeviceRecord::is_host_mouse)
-                .unwrap();
-            state.select_device(index)
-        });
+        let (key, _) = state.read(cx).current_host_pointer().unwrap();
+        AppState::set_global(state, cx);
+        key
     });
     let (view, cx) = cx.add_window_view(MouseModelView::new);
+    (key, view, cx)
+}
+
+#[gpui::test]
+fn protoarc_button_picker_saves_a_host_action(cx: &mut TestAppContext) {
+    let _locale = LOCALE_LOCK.lock().unwrap();
+    rust_i18n::set_locale("en");
+    let (_, view, cx) = protoarc_buttons(cx, Config::ephemeral(), ConfigPersistence::MemoryOnly);
     cx.simulate_resize(size(px(1200.), px(1000.)));
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(cx.debug_bounds("label-card-Button(DpiToggle)").is_none());
@@ -116,12 +137,12 @@ fn protoarc_button_picker_saves_a_host_action(cx: &mut TestAppContext) {
         cx.debug_bounds("inspector-action-CycleDpiPresets")
             .is_none()
     );
-    view.update_in(cx, |view, window, cx| {
-        view.action_search
-            .update(cx, |input, cx| input.set_value("Actions Ring", window, cx));
-    });
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    click_picker_control(cx, "inspector-action-ShowActionsRing");
+    pick_filtered_action(
+        cx,
+        &view,
+        "Actions Ring",
+        "inspector-action-ShowActionsRing",
+    );
     assert_forward_binding(cx, &Action::ShowActionsRing);
     click_picker_control(cx, "inspector-wheel-hold-row-control");
     cx.update(|_, cx| {
@@ -169,6 +190,108 @@ fn protoarc_button_picker_saves_a_host_action(cx: &mut TestAppContext) {
         assert!(state.gesture_bindings().contains_key(&ButtonId::Forward));
         assert!(state.device_gesture_binding_count() > 0);
     });
+}
+
+#[gpui::test]
+fn protoarc_long_press_editor_preserves_native_taps_and_scopes_the_hold(cx: &mut TestAppContext) {
+    let _locale = LOCALE_LOCK.lock().unwrap();
+    rust_i18n::set_locale("en");
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join(openlogi_core::paths::CONFIG_FILE);
+    let (config, file) = ConfigFile::load_from_path(&path).unwrap();
+    let (key, view, cx) = protoarc_buttons(cx, config, ConfigPersistence::UserFile(file));
+    cx.simulate_resize(size(px(1200.), px(1200.)));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let choose = |cx: &mut VisualTestContext, card, search, row| {
+        click_picker_control(cx, card);
+        pick_filtered_action(cx, &view, search, row);
+    };
+    let saved = |button| {
+        Config::load_from_path(&path)
+            .unwrap()
+            .stored_bindings(key.as_str())
+            .remove(&button)
+            .unwrap()
+    };
+    cx.update(|_, cx| {
+        AppState::apply(cx, |state| {
+            state.commit_host_wheel_holds(&key, [true, true])
+        });
+        AppState::apply(cx, |state| {
+            state.commit_host_pointer(&key, |settings| {
+                settings.precision_button = Some(openlogi_core::config::HostThumbButton::Back);
+            })
+        });
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    for (button, label) in [
+        (ButtonId::Back, "label-card-Button(Back)"),
+        (ButtonId::Forward, "label-card-Button(Forward)"),
+        (ButtonId::MiddleClick, "label-card-Button(MiddleClick)"),
+    ] {
+        click_picker_control(cx, label);
+        choose(
+            cx,
+            "inspector-long-press",
+            "Copy",
+            "inspector-long-action-Copy",
+        );
+        assert_eq!(
+            saved(button),
+            Binding::LongPress(LongPressBinding::new(default_binding(button), Action::Copy))
+        );
+        if button == ButtonId::Back {
+            let config = Config::load_from_path(&path).unwrap();
+            assert_eq!(
+                config.devices[key.as_str()].host_pointer.precision_button,
+                None
+            );
+            assert!(!config.is_wheel_hold(key.as_str(), ButtonId::Back));
+            assert!(config.is_wheel_hold(key.as_str(), ButtonId::Forward));
+        }
+    }
+    choose(
+        cx,
+        "inspector-current-action",
+        "Undo",
+        "inspector-action-Undo",
+    );
+    assert_eq!(
+        saved(ButtonId::MiddleClick),
+        Binding::LongPress(LongPressBinding::new(Action::Undo, Action::Copy))
+    );
+    let edit_app = |cx: &mut VisualTestContext, app: Option<&str>| {
+        cx.update(|_, cx| {
+            AppState::apply(cx, |state| state.set_editing_app(app.map(str::to_owned)));
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    };
+    edit_app(cx, Some("test-editor"));
+    assert!(cx.debug_bounds("inspector-long-press").is_none());
+    choose(
+        cx,
+        "inspector-current-action",
+        "Paste",
+        "inspector-action-Paste",
+    );
+    let config = Config::load_from_path(&path).unwrap();
+    assert_eq!(
+        config
+            .per_app_overrides(key.as_str(), "test-editor")
+            .unwrap()[&ButtonId::MiddleClick],
+        Action::Paste
+    );
+    assert_eq!(
+        saved(ButtonId::MiddleClick),
+        Binding::LongPress(LongPressBinding::new(Action::Undo, Action::Copy))
+    );
+    edit_app(cx, None);
+    click_picker_control(cx, "inspector-long-press");
+    click_picker_control(cx, "inspector-clear-long-press");
+    assert_eq!(saved(ButtonId::MiddleClick), Binding::Single(Action::Undo));
+    click_picker_control(cx, "inspector-gesture-control");
+    assert!(cx.debug_bounds("inspector-long-press").is_none());
+    assert!(saved(ButtonId::MiddleClick).is_gesture());
 }
 
 #[gpui::test]
@@ -668,6 +791,7 @@ fn a_selected_gesture_can_render_in_the_binding_inspector(cx: &mut TestAppContex
                 hidden_actions: &[],
             },
             ActionPickerContext {
+                long_press: false,
                 open: true,
                 search: &view.action_search,
                 shortcut_input: &view.custom_shortcut_input,
@@ -899,6 +1023,7 @@ fn reopening_the_picker_clears_every_custom_action_draft(cx: &mut TestAppContext
     let (view, cx) = cx.add_window_view(MouseModelView::new);
     cx.run_until_parked();
     let held = PickerDrafts {
+        long_press: false,
         shortcut_mode: ShortcutMode::Hold,
         wheel_direction: ThumbwheelDirection::Down,
         invalid: InvalidDrafts {

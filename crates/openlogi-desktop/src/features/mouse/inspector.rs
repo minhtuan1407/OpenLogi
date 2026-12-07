@@ -15,7 +15,7 @@ use gpui_kit::component::{
     input::InputState, scroll::ScrollableElement as _, v_flex,
 };
 use openlogi_core::binding::{
-    Action, ButtonId, GamingLayout, GestureDirection, default_binding, default_binding_on,
+    Action, Binding, ButtonId, GamingLayout, GestureDirection, default_binding, default_binding_on,
 };
 
 use super::editor_mode::Selection;
@@ -62,6 +62,7 @@ pub(super) struct BindingInspectorData<'a> {
 
 #[derive(Clone, Copy)]
 pub(super) struct ActionPickerContext<'a> {
+    pub long_press: bool,
     pub open: bool,
     pub search: &'a Entity<InputState>,
     pub shortcut_input: &'a Entity<InputState>,
@@ -222,9 +223,22 @@ fn button_inspector(
         .unwrap_or_else(|| default_binding_on(data.layout, button));
     let offer_gestures =
         data.gesture_maps.is_some() && can_enable_gestures(button, data.editing_app);
+    let host_button = AppState::try_read(cx).and_then(|state| state.editable_host_button(button));
+    let long = host_button.as_ref().and_then(|(_, binding)| match binding {
+        Binding::LongPress(press) => Some(press.long()),
+        _ => None,
+    });
+    let editing_long = picker.long_press && host_button.is_some();
+    let long_target = host_button
+        .as_ref()
+        .filter(|_| editing_long)
+        .map(|(key, _)| key.clone());
     let observer = picker.view.clone();
     let on_pick: PickFn = Rc::new(move |action, _window, cx| {
-        AppState::apply(cx, |state| state.commit_binding(button, action));
+        AppState::apply(cx, |state| match &long_target {
+            Some(key) => state.commit_host_long_press(key, button, Some(action)),
+            None => state.commit_binding(button, action),
+        });
         observer.update(cx, |view, cx| {
             view.close_action_picker();
             cx.notify();
@@ -235,10 +249,61 @@ fn button_inspector(
         .gap_3()
         .child(inspector_heading(
             tr!(button.translation_key()),
-            Some(button_status(button, &action, data, overridden)),
+            Some(if long.is_some() {
+                tr!("profiles.customized")
+            } else {
+                button_status(button, &action, data, overridden)
+            }),
             pal,
         ))
-        .child(current_action_card(&action, picker, pal))
+        .child(selection_card(
+            "inspector-current-action",
+            if host_button.is_some() {
+                tr!("actions.shortcut_tap")
+            } else {
+                tr!("actions.current_action")
+            },
+            action_icon_path(&action),
+            localized_action_label(&action),
+            ActionPickerContext {
+                open: picker.open && !picker.long_press,
+                ..picker
+            },
+            pal,
+        ))
+        .when_some(host_button.as_ref(), |panel, (key, _)| {
+            let key = key.clone();
+            panel
+                .child(selection_card(
+                    "inspector-long-press",
+                    tr!("actions.long_press"),
+                    action_icon_path(long.unwrap_or(&Action::None)),
+                    long.map_or_else(|| tr!("common.off"), localized_action_label),
+                    ActionPickerContext {
+                        open: editing_long,
+                        toggle: MouseModelView::toggle_long_press_picker,
+                        ..picker
+                    },
+                    pal,
+                ))
+                .when(editing_long && long.is_some(), |panel| {
+                    let observer = picker.view.clone();
+                    panel.child(
+                        control_button("clear-long-press")
+                            .debug_selector(|| "inspector-clear-long-press".into())
+                            .label(tr!("common.clear"))
+                            .on_click(move |_, _, cx| {
+                                AppState::apply(cx, |state| {
+                                    state.commit_host_long_press(&key, button, None)
+                                });
+                                observer.update(cx, |view, cx| {
+                                    view.close_action_picker();
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                })
+        })
         .children(wheel_hold_section(
             button,
             data,
@@ -301,21 +366,39 @@ fn button_inspector(
             data.press_force
                 .map(|press_force| force_sensing_row(press_force, pal)),
         )
-        .when(picker.open, |panel| {
-            panel.child(action_library(
-                "inspector-action",
-                Some(&action),
-                picker,
-                ActionOffer {
-                    extra: data.extra_actions,
-                    hidden: data.hidden_actions,
-                },
-                Release::Delivered,
-                &on_pick,
-                pal,
-                cx,
-            ))
-        })
+        .when(
+            picker.open && (!picker.long_press || editing_long),
+            |panel| {
+                let tap_only = long.is_some() && !editing_long;
+                let extra: Vec<_> = data
+                    .extra_actions
+                    .iter()
+                    .filter(|action| !tap_only || !action.is_held())
+                    .cloned()
+                    .collect();
+                panel.child(action_library(
+                    if editing_long {
+                        "inspector-long-action"
+                    } else {
+                        "inspector-action"
+                    },
+                    if editing_long { long } else { Some(&action) },
+                    picker,
+                    ActionOffer {
+                        extra: &extra,
+                        hidden: data.hidden_actions,
+                    },
+                    if tap_only {
+                        Release::None
+                    } else {
+                        Release::Delivered
+                    },
+                    &on_pick,
+                    pal,
+                    cx,
+                ))
+            },
+        )
 }
 
 /// The heading's status line. A button that holds the wheel is customized
@@ -983,7 +1066,7 @@ fn selection_card(
     let view = picker.view.clone();
     let toggle = picker.toggle;
     let opening = !picker.open;
-    let accessible_label = value.clone();
+    let accessible_label = format!("{caption}, {value}");
     BaseButton::new(id)
         .debug_selector(move || id.to_string())
         .accessibility_label(accessible_label)

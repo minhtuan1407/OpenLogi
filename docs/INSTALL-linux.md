@@ -12,10 +12,16 @@ The driver handles the Bluetooth connection (`25a7:faa0`). Each mouse has its ow
 
 | Open this tab | What you can change |
 | --- | --- |
-| **Buttons** | Assign Middle Click, Back, or Forward. Use **Use gestures** to give a button separate click and directional actions. An application profile can override its normal action. |
+| **Buttons** | Select Middle Click, Back, or Forward. Choose **Tap** or **Long press** to set independent actions, or **Use gestures** to assign click and directional actions. An application can override the button with one action. |
 | **Actions Ring** | Configure eight shortcuts, the ring size and application layouts. To open it from the mouse, assign **Actions Ring** to a button under **Buttons**. |
 | **Pointer** | Set pointer speed, wheel speed and direction. For precision, choose a thumb button and its reduced speed. Horizontal scrolling can use Back, Forward, or both. Both types of hold start off. Enable **Glide after a quick scroll** for optional momentum. |
-| **Device** | Name the mouse and optionally label its receiver and two Bluetooth channels on this computer. Switch channels with the button under the mouse. |
+| **Device** | Check connection status, turn management on or off, and label the receiver and two Bluetooth channels on this computer. Switch channels with the button under the mouse. |
+
+To name the mouse, return to **Devices**, open the mouse card’s **…** menu, and select **Rename…**.
+
+Under **Pointer → Scrolling**, drag **Scroll speed** and release to apply it.
+The range is 25–300%. At 200%, the same wheel turns move twice as far as at 100%, vertically or sideways.
+At 25%, Linux applications can combine two notches into one small scroll.
 
 For a software DPI target or presets, set **Physical DPI setting** to match the mouse.
 Press the DPI button and count the red flashes. One means 1000 DPI, two mean 1600, and three mean 2400.

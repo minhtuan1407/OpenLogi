@@ -24,6 +24,7 @@ use self::button::{
 };
 pub(crate) use self::button::{HidppSessionId, PressToken};
 pub(crate) use self::pointer::{FocusBinding, PointerPress, PointerSelection};
+use crate::action_ring::ActionRingTrigger;
 use crate::dpi::DpiBeforeShift;
 use crate::hardware::{
     DeviceAccess, restore_dpi_in_background, step_dpi_in_background,
@@ -74,7 +75,7 @@ pub enum ActionRequest {
         /// The pressing device.
         device_key: Option<String>,
         /// Exact press when a physical release can select a slot.
-        trigger: Option<u64>,
+        trigger: Option<ActionRingTrigger>,
     },
     /// A button whose press opened the Actions Ring was released.
     ActionsRingTriggerReleased {
@@ -814,45 +815,24 @@ impl ButtonEventHandler {
         match event {
             ButtonRuntimeEvent::Started(press) => {
                 if let Some(action) = press.start_action() {
-                    if press.captured_by_os_hook() {
-                        log_bound_action(press.control(), action);
-                    }
-                    if matches!(action, Action::ShowActionsRing) {
-                        let open = ActionRequest::ShowActionsRing {
-                            device_key: press.device_key().map(str::to_owned),
-                            trigger: Some(press.token().sequence()),
-                        };
-                        if self.executor.requests.send(open).is_err() {
-                            warn!("agent runtime unavailable — Actions Ring press ignored");
-                        }
-                    } else {
-                        self.start_action(
-                            press.token(),
-                            action,
-                            press.device_key(),
-                            press.target(),
-                        );
-                    }
+                    self.start_action(&press, action);
                 }
             }
             ButtonRuntimeEvent::Triggered { press, action } => {
-                if press.captured_by_os_hook() {
-                    log_bound_action(press.control(), &action);
-                }
-                self.start_action(press.token(), &action, press.device_key(), press.target());
+                self.start_action(&press, &action);
             }
             ButtonRuntimeEvent::Ended { press, reason } => {
                 self.held.end(press.token());
                 self.held_dpi.end(&self.executor, press.token());
                 // A canceled press may never have been let go, so it chooses
                 // nothing and the ring stays open for the pointer.
-                if matches!(press.start_action(), Some(Action::ShowActionsRing))
+                if let Some(trigger) = press.ring_trigger()
                     && reason == EndReason::Released
                     && self
                         .executor
                         .requests
                         .send(ActionRequest::ActionsRingTriggerReleased {
-                            trigger: press.token().sequence(),
+                            trigger: trigger.sequence(),
                         })
                         .is_err()
                 {
@@ -872,21 +852,33 @@ impl ButtonEventHandler {
         }
     }
 
-    fn start_action(
-        &mut self,
-        press: &PressToken,
-        action: &Action,
-        device_key: Option<&str>,
-        target: ActionDispatchTarget,
-    ) {
+    fn start_action(&mut self, press: &button::ActivePress, action: &Action) {
+        if press.captured_by_os_hook() {
+            log_bound_action(press.control(), action);
+        }
+        let device_key = press.device_key();
+        let target = press.target();
+        if *action == Action::ShowActionsRing
+            && let Some(trigger) = press.ring_trigger()
+        {
+            let open = ActionRequest::ShowActionsRing {
+                device_key: device_key.map(str::to_owned),
+                trigger: Some(trigger),
+            };
+            if self.executor.requests.send(open).is_err() {
+                warn!("agent runtime unavailable — Actions Ring press ignored");
+            }
+            return;
+        }
         if holds_output(action) && target.resolve(action).is_none() {
             return;
         }
         if matches!(action, Action::DpiShift) {
-            self.held_dpi.start(&self.executor, press, device_key);
+            self.held_dpi
+                .start(&self.executor, press.token(), device_key);
             return;
         }
-        if !self.held.start(press, action) {
+        if !self.held.start(press.token(), action) {
             self.executor.dispatch_to(action, device_key, target);
         }
     }
@@ -1439,14 +1431,13 @@ mod tests {
         );
     }
 
-    /// The release of a button that opened the ring reaches the agent, which
-    /// decides whether the hold chose a slot. A press canceled before its
-    /// release was seen must not choose.
-    #[test]
-    fn a_ring_trigger_reports_its_release_unless_canceled() {
+    fn ring_runtime() -> (
+        ActionRuntime,
+        tokio::sync::mpsc::UnboundedReceiver<ActionRequest>,
+    ) {
         let (_signal, device_io) = openlogi_hid::device_io_channel();
-        let (requests, mut received) = tokio::sync::mpsc::unbounded_channel();
-        let mut runtime = ActionRuntime::new(
+        let (requests, received) = tokio::sync::mpsc::unbounded_channel();
+        let runtime = ActionRuntime::new(
             Arc::default(),
             Arc::default(),
             DeviceAccess {
@@ -1459,17 +1450,87 @@ mod tests {
             requests,
         )
         .expect("the button worker must start");
+        (runtime, received)
+    }
+
+    /// A long-press binding has already qualified as a hold when its ring opens.
+    #[test]
+    fn a_prompt_release_chooses_a_long_press_ring_but_keeps_a_direct_tap_open() {
+        use crate::action_ring::{ActionRingManager, ActionRingRelease, ActionRingSessionSpec};
+        use openlogi_core::binding::{
+            ActionRingLayout, ActionRingSize, ActionRingSlot, LongPressBinding,
+        };
+
+        let (mut runtime, mut requests) = ring_runtime();
+        let buttons = runtime.dispatcher().buttons;
+        for (binding, held) in [
+            (Binding::Single(Action::ShowActionsRing), false),
+            (
+                Binding::LongPress(LongPressBinding::new(
+                    Action::MouseBack,
+                    Action::ShowActionsRing,
+                )),
+                true,
+            ),
+        ] {
+            let manager = ActionRingManager::default();
+            buttons
+                .try_hook_down(ButtonId::Back, Some(&binding))
+                .unwrap();
+            let Some(ActionRequest::ShowActionsRing { trigger, .. }) = requests.blocking_recv()
+            else {
+                panic!("the button must open the ring");
+            };
+            let invocation = manager.begin_for_trigger(
+                ActionRingSessionSpec {
+                    device_key: "mouse".into(),
+                    haptic_route: None,
+                    layout: ActionRingLayout::default(),
+                    language: None,
+                    size: ActionRingSize::default(),
+                },
+                trigger,
+            );
+            manager
+                .hover(invocation.session_id, ActionRingSlot::Top)
+                .unwrap();
+            assert!(buttons.try_hook_up(None, ButtonId::Back));
+            let Some(ActionRequest::ActionsRingTriggerReleased { trigger }) =
+                requests.blocking_recv()
+            else {
+                panic!("the trigger must report its release");
+            };
+            match (held, manager.release_for_trigger(Some(trigger))) {
+                (true, ActionRingRelease::Activated { activation, .. }) => {
+                    assert_eq!(activation.action, Action::Cut);
+                }
+                (false, ActionRingRelease::Kept) => assert!(manager.is_showing()),
+                _ => panic!("a prompt release only chooses after the long-press threshold"),
+            }
+        }
+        runtime.shutdown();
+    }
+
+    /// The release of a button that opened the ring reaches the agent, which
+    /// decides whether the hold chose a slot. A press canceled before its
+    /// release was seen must not choose.
+    #[test]
+    fn a_ring_trigger_reports_its_release_unless_canceled() {
+        let (mut runtime, mut received) = ring_runtime();
         let buttons = runtime.dispatcher().buttons;
         let ring = Binding::Single(Action::ShowActionsRing);
         let first = buttons
             .try_hook_down(ButtonId::MiddleClick, Some(&ring))
             .expect("the press must be accepted");
         assert!(buttons.try_hook_up(None, ButtonId::MiddleClick));
-        let opened = |press: &PressToken| ActionRequest::ShowActionsRing {
+        let opened = |trigger| ActionRequest::ShowActionsRing {
             device_key: None,
-            trigger: Some(press.sequence()),
+            trigger: Some(trigger),
         };
-        assert_eq!(received.blocking_recv(), Some(opened(&first)));
+        assert_eq!(
+            received.blocking_recv(),
+            Some(opened(ActionRingTrigger::Direct(first.sequence())))
+        );
         assert_eq!(
             received.blocking_recv(),
             Some(ActionRequest::ActionsRingTriggerReleased {
@@ -1477,11 +1538,51 @@ mod tests {
             })
         );
 
+        let long_ring = Binding::LongPress(openlogi_core::binding::LongPressBinding::new(
+            Action::MouseBack,
+            Action::ShowActionsRing,
+        ));
+        let held = buttons
+            .try_hook_down(ButtonId::Back, Some(&long_ring))
+            .unwrap();
+        assert_eq!(
+            received.blocking_recv(),
+            Some(opened(ActionRingTrigger::LongPress(held.sequence()))),
+            "a ring opened at the long-press threshold can select on release"
+        );
+        assert!(buttons.try_hook_up(None, ButtonId::Back));
+        assert_eq!(
+            received.blocking_recv(),
+            Some(ActionRequest::ActionsRingTriggerReleased {
+                trigger: held.sequence()
+            })
+        );
+
+        let short_ring = Binding::LongPress(openlogi_core::binding::LongPressBinding::new(
+            Action::ShowActionsRing,
+            Action::None,
+        ));
+        buttons
+            .try_hook_down(ButtonId::Forward, Some(&short_ring))
+            .unwrap();
+        assert!(buttons.try_hook_up(None, ButtonId::Forward));
+        assert_eq!(
+            received.blocking_recv(),
+            Some(ActionRequest::ShowActionsRing {
+                device_key: None,
+                trigger: None
+            }),
+            "a ring opened by a completed tap stays open for a click"
+        );
+
         let second = buttons
             .try_hook_down(ButtonId::MiddleClick, Some(&ring))
             .expect("the press must be accepted");
         buttons.cancel_hook_thread();
-        assert_eq!(received.blocking_recv(), Some(opened(&second)));
+        assert_eq!(
+            received.blocking_recv(),
+            Some(opened(ActionRingTrigger::Direct(second.sequence())))
+        );
         runtime.shutdown();
         assert!(
             received.try_recv().is_err(),

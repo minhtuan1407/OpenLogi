@@ -19,6 +19,7 @@ use openlogi_hook::EventDevice;
 use tracing::warn;
 
 use super::ActionDispatchTarget;
+use crate::action_ring::ActionRingTrigger;
 
 /// OS-hook callbacks must fail open rather than block.
 const EVENT_QUEUE_CAPACITY: usize = 128;
@@ -205,7 +206,7 @@ enum PressBehavior {
         deadline: Instant,
     },
     /// The long action fired; release must not also fire the short action.
-    LongPressFired,
+    LongPressFired { opened_ring: bool },
     /// Wait for release, which fires `click` unless the wheel moved first.
     WheelHoldPending { click: Action },
     /// The wheel moved during the press, which made it a virtual thumb wheel;
@@ -235,7 +236,7 @@ impl PressBehavior {
             Self::LongPressPending { deadline, .. } => Some(*deadline),
             Self::LifecycleOnly
             | Self::Immediate(_)
-            | Self::LongPressFired
+            | Self::LongPressFired { .. }
             | Self::WheelHoldPending { .. }
             | Self::WheelHoldScrolled => None,
         }
@@ -246,7 +247,7 @@ impl PressBehavior {
             Self::Immediate(action) => Some(action),
             Self::LifecycleOnly
             | Self::LongPressPending { .. }
-            | Self::LongPressFired
+            | Self::LongPressFired { .. }
             | Self::WheelHoldPending { .. }
             | Self::WheelHoldScrolled => None,
         }
@@ -258,7 +259,7 @@ impl PressBehavior {
             Self::WheelHoldPending { click } => Some(click),
             Self::LifecycleOnly
             | Self::Immediate(_)
-            | Self::LongPressFired
+            | Self::LongPressFired { .. }
             | Self::WheelHoldScrolled => None,
         }
     }
@@ -279,7 +280,9 @@ impl PressBehavior {
             return None;
         }
         let action = long.clone();
-        *self = Self::LongPressFired;
+        *self = Self::LongPressFired {
+            opened_ring: action == Action::ShowActionsRing,
+        };
         Some(action)
     }
 }
@@ -307,6 +310,20 @@ impl ActivePress {
 
     pub(crate) fn start_action(&self) -> Option<&Action> {
         self.behavior.start_action()
+    }
+
+    /// A direct press or an elapsed long arm can choose its ring on physical release.
+    /// A short arm has already been released when it opens the ring.
+    pub(crate) fn ring_trigger(&self) -> Option<ActionRingTrigger> {
+        match self.behavior {
+            PressBehavior::Immediate(Action::ShowActionsRing) => {
+                Some(ActionRingTrigger::Direct(self.token.sequence()))
+            }
+            PressBehavior::LongPressFired { opened_ring: true } => {
+                Some(ActionRingTrigger::LongPress(self.token.sequence()))
+            }
+            _ => None,
+        }
     }
 
     pub(crate) fn target(&self) -> ActionDispatchTarget {

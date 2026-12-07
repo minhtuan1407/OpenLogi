@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use openlogi_core::binding::{
     Action, Binding, ButtonId, GamingLayout, GestureDirection, KeypadPage, LongPressBinding,
-    WheelHoldBinding,
+    WheelHoldBinding, default_binding_for,
 };
 use openlogi_core::bindings::{
     bindings_for, button_bindings_for, hidpp_gesture_maps_for, oshook_gestures_for,
@@ -428,6 +428,65 @@ impl AppState {
         // The agent owns the hook; have it rebuild its live map from config.
         self.persist_and_reload("binding");
         events
+    }
+
+    /// The physical host button and its full binding in the default profile.
+    /// Application overrides and the G-Shift layer can only store a single action.
+    pub(crate) fn editable_host_button(&self, button: ButtonId) -> Option<(DeviceKey, Binding)> {
+        if !button.is_os_hook_button()
+            || self.editing_app().is_some()
+            || self.binding_layer() != BindingLayer::Normal
+        {
+            return None;
+        }
+        let record = self
+            .current_record()
+            .filter(|record| record.is_host_mouse())?;
+        let key = record.persistent_config_key()?;
+        let binding = self
+            .config
+            .devices
+            .get(key)
+            .and_then(|device| device.bindings.get(&button))
+            .cloned()
+            .unwrap_or_else(|| default_binding_for(button));
+        // A held shortcut, modifier or DPI shift needs the original down and up.
+        // A threshold would defer its start until the tap was already released.
+        if matches!(&binding, Binding::Single(action) if action.is_held()) {
+            return None;
+        }
+        Some((record.device_key(), binding))
+    }
+
+    /// Edit or remove only the long action of the mouse that opened the picker.
+    pub(crate) fn commit_host_long_press(
+        &mut self,
+        key: &DeviceKey,
+        button: ButtonId,
+        long: Option<Action>,
+    ) -> StateEvents {
+        let Some((selected, binding)) = self.editable_host_button(button) else {
+            return StateEvents::none();
+        };
+        if &selected != key
+            || binding.is_gesture()
+            || (long.is_none() && !matches!(&binding, Binding::LongPress(_)))
+        {
+            return StateEvents::none();
+        }
+        let short = binding.click_action();
+        let next = match long {
+            Some(long) => Binding::LongPress(LongPressBinding::new(short, long)),
+            None => Binding::Single(short),
+        };
+        if next == binding {
+            return StateEvents::none();
+        }
+        self.config
+            .edit(|config| config.set_binding(key.as_str(), button, next));
+        self.refresh_binding_projections();
+        self.persist_and_reload("long press");
+        StateEvent::BindingsChanged(key.clone()).into()
     }
 
     /// Remove the whole assignment in the open scope. The default scope
