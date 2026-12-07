@@ -138,6 +138,109 @@ fn build_devices_skips_transient_zero_unit_direct_identity() {
 }
 
 #[test]
+fn protoarc_profiles_follow_the_mouse_across_selection_disable_and_reconnect() {
+    use openlogi_core::hid::host_mouse::{protoarc_address, protoarc_device};
+
+    let address = protoarc_address(
+        "0005:25A7:FAA0.0001",
+        "ProtoArc EM11 NL",
+        Some("02:00:00:00:00:01"),
+    )
+    .unwrap();
+    let identity = address.identity.clone();
+    let mut mouse = protoarc_device(address);
+    let key = DeviceStableId::from_parts(Some(&mouse.route()), DIRECT_DEVICE_INDEX, None, [0; 4])
+        .physical_key()
+        .unwrap()
+        .into_string();
+    // Force the keyboard ahead of the Lift in canonical inventory order.
+    let mut keyboard = direct_inventory_state(0xb020, Some("fixture-keys"), [0; 4], true);
+    keyboard.paired[0].kind = DeviceKind::Keyboard;
+    keyboard.paired[0].codename = Some("MX Keys Mini".into());
+    let lift = direct_inventory_state(0xb031, Some("fixture-lift"), [0; 4], true);
+    let inventories = [keyboard, lift];
+    let mut config = Config::default();
+    config.set_binding("serial:fixture-keys", ButtonId::Back, Action::Redo.into());
+    config.set_binding("serial:fixture-lift", ButtonId::Back, Action::Undo.into());
+    config.set_binding(&key, ButtonId::Back, Action::Copy.into());
+    config.set_binding(&key, ButtonId::Forward, Action::ToggleSmartShift.into());
+    config.set_per_app_binding(&key, "editor", ButtonId::Back, Some(Action::Paste));
+    let mut orch = orchestrator(config.clone());
+    let refresh = |orch: &mut Orchestrator, mouse: &StandaloneDevice| {
+        orch.refresh_inventory(&inventories, std::slice::from_ref(mouse), false);
+    };
+    refresh(&mut orch, &mouse);
+    assert_eq!(orch.devices[0].config_key, "serial:fixture-keys");
+    for selected in ["serial:fixture-keys", "serial:fixture-lift", &key] {
+        config.set_selected_device(Some(selected.to_owned()));
+        orch.reload_config(config.clone());
+        if selected == "serial:fixture-keys" {
+            assert_eq!(orch.current_device().unwrap().config_key, selected);
+        }
+        let hooks = orch.shared.hook_maps.read().unwrap();
+        assert_eq!(
+            hooks.selected_device.as_deref(),
+            Some("serial:fixture-lift")
+        );
+        assert_eq!(
+            hooks.bindings.get(&ButtonId::Back),
+            Some(&Action::Undo.into())
+        );
+        let host = &hooks.host_mice[identity.as_str()].bindings;
+        assert_eq!(host.get(&ButtonId::Back), Some(&Action::Copy.into()));
+        assert!(
+            !host.contains_key(&ButtonId::Forward),
+            "firmware-only assignments cannot fire"
+        );
+        assert!(
+            orch.shared
+                .capture_plans
+                .borrow()
+                .plans()
+                .iter()
+                .all(|plan| plan.target.route != mouse.route())
+        );
+    }
+    orch.set_current_app(Some(ForegroundApp::unnamed("editor".to_string())));
+    let back = |orch: &Orchestrator| {
+        orch.shared
+            .hook_maps
+            .read()
+            .unwrap()
+            .host_mice
+            .get(identity.as_str())
+            .and_then(|mouse| mouse.bindings.get(&ButtonId::Back))
+            .cloned()
+    };
+    assert_eq!(back(&orch), Some(Action::Paste.into()));
+    config.set_device_enabled(&key, false);
+    orch.reload_config(config.clone());
+    assert_eq!(back(&orch), None);
+    config.set_device_enabled(&key, true);
+    orch.reload_config(config);
+    mouse.online = false;
+    refresh(&mut orch, &mouse);
+    assert_eq!(back(&orch), None);
+    mouse.online = true;
+    refresh(&mut orch, &mouse);
+    assert_eq!(back(&orch), Some(Action::Paste.into()));
+
+    orch.refresh_inventory(&[], std::slice::from_ref(&mouse), false);
+    assert_eq!(orch.current, 0);
+    assert!(orch.current_device().is_none());
+    assert!(orch.shared.capture_plans.borrow().plans().is_empty());
+    assert!(
+        orch.shared
+            .hook_maps
+            .read()
+            .unwrap()
+            .selected_device
+            .is_none()
+    );
+    assert_eq!(back(&orch), Some(Action::Paste.into()));
+}
+
+#[test]
 fn build_devices_keeps_serial_backed_standalone_lights_beside_hidpp_devices() {
     let light_capabilities = openlogi_core::device::LightCapabilities {
         power: true,

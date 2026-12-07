@@ -5,6 +5,20 @@
 > **Logi Bolt** (USB PID `0xC548`) and **Logi Unifying** (PID `0xC52B` and
 > others) receivers, as well as Bluetooth-direct devices.
 
+## ProtoArc EM11 NL on this fork
+
+Pair the mouse in the desktop's Bluetooth settings. In OpenLogi, select **ProtoArc
+EM11 NL → Buttons** to assign **Middle Click**, **Back**, or **Forward**. Each mouse
+keeps its own assignments, so a Logitech Lift can stay paired alongside it.
+Left click, right click, and scrolling follow the desktop defaults. Use the
+physical DPI switch to change sensitivity. This driver supports the Bluetooth
+connection (`25a7:faa0`).
+
+Build the agent and desktop from the same checkout of this fork. The Linux
+[build instructions](DEVELOPMENT.md#toolchain) list the dependencies.
+The [input permissions](../packaging/linux/udev/70-openlogi.rules) let the
+signed-in desktop user remap the mouse.
+
 ## Prerequisites
 
 - **Quit Solaar** (or any other Logitech manager) before starting OpenLogi — the
@@ -373,4 +387,4 @@ use the keyboard fallbacks above.
 |---|---|
 | Wayland: per-application profile switching | Native on wlroots compositors (sway, Hyprland, …); GNOME needs the [companion extension](../crates/openlogi-hook/gnome-shell-extension/README.md); KDE Plasma needs the [companion KWin script](../crates/openlogi-hook/kwin-script/README.md) and otherwise falls back to XWayland. wlroots reports the xdg-shell `app_id` while X11, GNOME, and KWin report `WM_CLASS`, so a profile keyed under one does not match under the other |
 | Wayland: Actions Ring opens away from the cursor on GNOME | GNOME's window-open animation skews the ring's first pointer position. The [companion extension](../crates/openlogi-hook/gnome-shell-extension/README.md) turns that animation off for the ring; install it, then log out and back in |
-| Button capture: middle / mode-shift / thumbwheel | Side buttons only today |
+| Button capture | The ProtoArc EM11 NL Bluetooth driver supports Middle Click, Back, and Forward. Available controls on Logitech mice vary by model. |

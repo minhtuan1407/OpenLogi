@@ -60,6 +60,79 @@ fn test_dispatcher() -> (
     (dispatcher, owner, received)
 }
 
+#[test]
+fn an_identified_host_mouse_never_uses_the_selected_mouses_bindings() {
+    use super::super::button::ButtonRuntimeEvent;
+    let (dispatcher, mut owner, events) = test_dispatcher();
+    let mapped = EventDevice {
+        host_mouse: Some("stable:first".into()),
+        ..EventDevice::default()
+    };
+    let unconfigured = EventDevice {
+        host_mouse: Some("stable:second".into()),
+        ..EventDevice::default()
+    };
+    let lift = EventDevice {
+        vendor_id: Some(openlogi_hook::LOGITECH_VENDOR_ID),
+        ..EventDevice::default()
+    };
+    let held = Action::HoldShortcut("Ctrl+Space".parse().unwrap());
+    let hooks = Arc::new(RwLock::new(HookMaps {
+        selected_device: Some("fixture-lift".into()),
+        bindings: BTreeMap::from([(ButtonId::Back, Action::Undo.into())]),
+        host_mice: HashMap::from([(
+            "stable:first".into(),
+            HostMouseBindings {
+                bindings: BTreeMap::from([(ButtonId::Back, held.clone().into())]),
+                pointer: None,
+            },
+        )]),
+        ..HookMaps::default()
+    }));
+    let edge = |mouse: &EventDevice, pressed| {
+        handle_button(
+            ButtonId::Back,
+            pressed,
+            Some(mouse),
+            &[],
+            &hooks,
+            &dispatcher,
+            || None,
+        )
+    };
+    assert_eq!(edge(&unconfigured, true), EventDisposition::PassThrough);
+    assert_eq!(edge(&mapped, true), EventDisposition::Suppress);
+    assert_eq!(edge(&lift, true), EventDisposition::Suppress);
+    for (action, key) in [
+        (&held, None),
+        (
+            &Action::Undo,
+            cfg!(target_os = "linux").then_some("fixture-lift"),
+        ),
+    ] {
+        let ButtonRuntimeEvent::Started(press) =
+            events.recv_timeout(Duration::from_secs(1)).unwrap()
+        else {
+            panic!("press expected")
+        };
+        assert_eq!(press.start_action(), Some(action));
+        assert_eq!(press.device_key(), key);
+    }
+    hooks.write().unwrap().host_mice.clear();
+    assert_eq!(edge(&mapped, false), EventDisposition::Suppress);
+    assert_eq!(edge(&lift, false), EventDisposition::Suppress);
+    assert_eq!(edge(&unconfigured, false), EventDisposition::PassThrough);
+    for _ in 0..2 {
+        assert!(matches!(
+            events.recv_timeout(Duration::from_secs(1)).unwrap(),
+            ButtonRuntimeEvent::Ended { .. }
+        ));
+    }
+    assert_eq!(edge(&mapped, true), EventDisposition::PassThrough);
+    assert_eq!(edge(&mapped, false), EventDisposition::PassThrough);
+    assert!(owner.shutdown());
+}
+
 /// A hold of `press` begun now.
 fn held(press: PressToken) -> PressPhase {
     PressPhase::HeldAsGesture {
@@ -866,6 +939,7 @@ fn m650_bluetooth() -> EventDevice {
         vendor_id: Some(0x046d),
         product_id: Some(0xb02a),
         product_name: Some("Signature M650 L Mouse".into()),
+        host_mouse: None,
     }
 }
 

@@ -79,6 +79,8 @@ pub struct EventDevice {
     pub product_id: Option<u32>,
     /// Human-readable product name, normalized by consumers before matching.
     pub product_name: Option<String>,
+    /// Stable, opaque raw-route identity verified by a host-only mouse driver.
+    pub host_mouse: Option<Arc<str>>,
 }
 
 impl EventDevice {
@@ -232,14 +234,14 @@ impl Delivery {
 
 /// Whether the OS hook may suppress/remap a button event from this source.
 ///
-/// Fail-closed on macOS-style attribution: only a known Logitech non-trackpad
-/// source is remappable. Unknown / non-Logitech / trackpad sources always pass
-/// through so a wedged remap policy can never brick the system pointer.
+/// macOS only attributes Logitech non-trackpad sources. Linux can also name
+/// a physical mouse verified by a standalone host driver. Unknown sources
+/// and trackpads always pass through.
 #[must_use]
 pub fn source_is_remappable(device: Option<&EventDevice>) -> bool {
     match device {
         Some(d) if d.is_trackpad_like() => false,
-        Some(d) => d.is_logitech(),
+        Some(d) => d.host_mouse.is_some() || d.is_logitech(),
         None => false,
     }
 }
@@ -265,6 +267,8 @@ pub enum HookEvent {
     Mouse(MouseEvent),
     /// Keyboard event (function-key remapper path).
     Key(KeyEvent),
+    /// A per-device reader is closing. Cancel presses owned by that reader.
+    MouseReaderStopped,
 }
 
 /// An event captured at the OS layer.

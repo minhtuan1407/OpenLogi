@@ -126,17 +126,52 @@ fn node_id(info: &DeviceInfo) -> NodeId {
 /// Restates an `async-hid` node as the backend-agnostic [`NodeInfo`] every
 /// layer above this module stores, filters and routes on.
 fn node_info(info: &DeviceInfo) -> NodeInfo {
-    {
-        NodeInfo {
-            id: node_id(info),
-            vendor_id: info.vendor_id,
-            product_id: info.product_id,
-            usage_page: info.usage_page,
-            usage_id: info.usage_id,
-            name: info.name.clone(),
-            manufacturer: info.manufacturer.clone(),
-            serial_number: info.serial_number.clone(),
-        }
+    NodeInfo {
+        id: node_id(info),
+        vendor_id: info.vendor_id,
+        product_id: info.product_id,
+        usage_page: info.usage_page,
+        usage_id: info.usage_id,
+        name: info.name.clone(),
+        manufacturer: info.manufacturer.clone(),
+        // On Linux the HID unique ID of this Bluetooth mouse is a radio
+        // address. Its host driver publishes only a digest.
+        serial_number: if (info.vendor_id, info.product_id)
+            == openlogi_core::hid::host_mouse::protoarc::PRODUCT
+        {
+            None
+        } else {
+            info.serial_number.clone()
+        },
+    }
+}
+
+/// HID and evdev identify the same Bluetooth peripheral by its HID parent
+/// and unique ID. The native handle has the parent sysfs path; no device
+/// handle needs opening for this driver.
+#[cfg(target_os = "linux")]
+fn host_mouse_address(info: &DeviceInfo) -> Option<openlogi_core::device::RawDeviceAddress> {
+    use openlogi_core::hid::host_mouse::{protoarc, protoarc_address};
+    if !protoarc::matches_mouse_collection(
+        info.vendor_id,
+        info.product_id,
+        info.usage_page,
+        info.usage_id,
+    ) {
+        return None;
+    }
+    let async_hid::DeviceId::DevPath(path) = &info.id else {
+        return None;
+    };
+    let hid_parent = path.parent()?.parent()?.file_name()?.to_str()?;
+    protoarc_address(hid_parent, &info.name, info.serial_number.as_deref())
+}
+
+fn inventory_node(info: &DeviceInfo) -> bool {
+    let logitech = info.vendor_id == LOGITECH_VENDOR_ID;
+    std::cfg_select! {
+        target_os = "linux" => logitech || host_mouse_address(info).is_some(),
+        _ => logitech,
     }
 }
 
@@ -327,13 +362,11 @@ pub(crate) fn watch_nodes()
     HID_BACKEND.watch().map_err(backend_error)
 }
 
-/// The vendor ids of the devices behind the node `id` names, or `None` when it
-/// could not be queried.
-pub(crate) async fn node_vendor_ids(
-    id: &async_hid::DeviceId,
-) -> Option<impl Iterator<Item = u16> + use<>> {
+/// Whether any device behind this arriving node belongs in inventory, or
+/// `None` when the node could not be queried.
+pub(crate) async fn arriving_inventory_node(id: &async_hid::DeviceId) -> Option<bool> {
     match HID_BACKEND.query_devices(id).await {
-        Ok(devices) => Some(devices.map(|device| device.vendor_id)),
+        Ok(mut devices) => Some(devices.any(|device| inventory_node(&device))),
         Err(error) => {
             debug!(%error, "arriving HID node could not be queried");
             None
@@ -541,6 +574,9 @@ async fn open_hidpp_channel_inner(
     observer: Option<Arc<dyn ChannelObserver>>,
 ) -> Result<Option<Arc<HidppChannel>>, BackendError> {
     device_io.ensure_allowed()?;
+    if dev.vendor_id != LOGITECH_VENDOR_ID {
+        return Ok(None);
+    }
     // `Device: Deref<Target = DeviceInfo>` — clone the deref'd value because
     // the channel keeps it for the lifetime of the open.
     let info: DeviceInfo = (**dev).clone();

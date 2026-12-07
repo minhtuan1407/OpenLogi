@@ -697,6 +697,7 @@ fn candidate_for_button(device: IOHIDDeviceRef, usage: u32) -> Option<ButtonCand
             vendor_id: property_u32(device, "VendorID"),
             product_id: property_u32(device, "ProductID"),
             product_name: device_string(device, "Product"),
+            host_mouse: None,
         },
         state,
     })

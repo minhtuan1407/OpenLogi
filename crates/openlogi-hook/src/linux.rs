@@ -29,6 +29,7 @@
 
 mod button_debounce;
 mod foreground;
+mod host_mouse;
 pub(crate) mod pointer;
 pub(crate) mod probe;
 mod supervisor;
@@ -157,47 +158,26 @@ fn create_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
 }
 
-fn find_mouse_devices() -> Vec<(std::path::PathBuf, Device)> {
+fn find_mouse_devices() -> Vec<(std::path::PathBuf, Device, EventDevice)> {
     evdev::enumerate()
-        // Only Logitech mice: the hook exists to remap devices OpenLogi
-        // manages, and grabbing an unrelated vendor's mouse would route its
-        // events through the virtual device and apply foreign remaps to it.
-        // `input_id().vendor()` is u16; crate::LOGITECH_VENDOR_ID is u32.
-        .filter(|(path, d)| {
-            let ours = u32::from(d.input_id().vendor()) == LOGITECH_VENDOR_ID;
-            if !ours
-                && d.supported_keys()
-                    .is_some_and(|keys| keys.contains(KeyCode::BTN_LEFT))
-            {
-                debug!(
-                    "not hooking {} ({}): not a Logitech device",
-                    path.display(),
-                    d.name().unwrap_or("unnamed"),
-                );
-            }
-            ours
-        })
-        .filter(|(path, d)| {
-            let vendor = u32::from(d.input_id().vendor());
+        .filter_map(|(path, device)| {
+            let source = event_source(&path, &device);
             let hookable = is_hookable_mouse(
-                d.name(),
-                d.supported_keys(),
-                d.supported_relative_axes(),
-                d.supported_absolute_axes(),
-                d.properties(),
-                vendor,
+                device.name(),
+                device.supported_keys(),
+                device.supported_relative_axes(),
+                device.supported_absolute_axes(),
+                device.properties(),
+                &source,
             );
             if !hookable
-                && d.supported_keys()
+                && device
+                    .supported_keys()
                     .is_some_and(|keys| keys.contains(KeyCode::BTN_LEFT))
             {
-                debug!(
-                    "not hooking {} ({}): has mouse buttons but is not a managed Logitech relative-pointer mouse",
-                    path.display(),
-                    d.name().unwrap_or("unnamed"),
-                );
+                debug!(node = %path.display(), "skipping unmanaged or unsupported pointer");
             }
-            hookable
+            hookable.then_some((path, device, source))
         })
         .collect()
 }
@@ -213,7 +193,7 @@ fn find_mouse_devices() -> Vec<(std::path::PathBuf, Device)> {
 /// `POINTING_STICK` input property, which a re-injected uinput stream loses,
 /// and built-in sticks are never OpenLogi's target hardware.
 ///
-/// Only Logitech devices are grabbed: OpenLogi remaps Logitech mice, and an
+/// Only managed physical mice are grabbed. An
 /// exclusive grab on any other vendor's pointer (or a misclassified built-in
 /// trackpad) would leave that device dead for the life of the agent (#484).
 fn is_hookable_mouse(
@@ -222,7 +202,7 @@ fn is_hookable_mouse(
     rel_axes: Option<&AttributeSetRef<RelativeAxisCode>>,
     abs_axes: Option<&AttributeSetRef<AbsoluteAxisCode>>,
     props: &AttributeSetRef<PropType>,
-    vendor_id: u32,
+    source: &EventDevice,
 ) -> bool {
     // Never hook one of our own uinput devices: the pass-through mice and
     // the action injector, which also advertises mouse buttons. An unnamed
@@ -230,8 +210,7 @@ fn is_hookable_mouse(
     if name.is_some_and(uinput::is_own_device) {
         return false;
     }
-    // OpenLogi only remaps Logitech hardware — never grab foreign vendors.
-    if vendor_id != LOGITECH_VENDOR_ID {
+    if source.vendor_id != Some(LOGITECH_VENDOR_ID) && source.host_mouse.is_none() {
         return false;
     }
     // A mouse clicks and moves relatively; nothing else qualifies. This alone
@@ -538,16 +517,14 @@ fn dispatch(
     }
 }
 
-/// The device a grabbed mouse's events name as their source.
-///
-/// Ids only. Every hooked device is a Logitech relative-pointer mouse (see
-/// `find_mouse_devices`), and without a name `source_is_remappable` stays
-/// true for all of them, as it was before button events named a device.
-fn event_source(device: &Device) -> EventDevice {
+/// Attribute the event fd before grabbing it. A supported host mouse gets the
+/// same opaque identity as its hidraw inventory entry.
+fn event_source(path: &std::path::Path, device: &Device) -> EventDevice {
     EventDevice {
         vendor_id: Some(u32::from(device.input_id().vendor())),
         product_id: Some(u32::from(device.input_id().product())),
         product_name: None,
+        host_mouse: host_mouse::identity(path, device),
     }
 }
 
@@ -558,6 +535,7 @@ fn event_source(device: &Device) -> EventDevice {
 fn device_thread(
     path: std::path::PathBuf,
     mut device: Device,
+    source: EventDevice,
     mut virtual_device: VirtualDevice,
     cb: Arc<dyn Fn(HookEvent) -> EventDisposition + Send + Sync>,
     stop: Arc<AtomicBool>,
@@ -577,7 +555,6 @@ fn device_thread(
     let hires_scroll = device
         .supported_relative_axes()
         .is_some_and(|axes| axes.contains(RelativeAxisCode::REL_WHEEL_HI_RES));
-    let source = event_source(&device);
 
     let device_fd = device.as_raw_fd();
     let stop_fd = stop_rx.as_raw_fd();
@@ -623,18 +600,20 @@ fn device_thread(
 
         for event in events {
             if let EventSummary::Synchronization(..) = event.destructure() {
-                let now = report_time(read_at, wall_at, event.timestamp());
-                deliver_buttons(buttons.end_report(now), &source, &*cb, &mut pending);
-                // Flush the report. `emit()` appends its own SYN_REPORT, so the
-                // incoming sync event is dropped rather than re-emitted — pushing
-                // it would send a redundant second SYN_REPORT.
-                let inverted = report_inverted
-                    .take()
-                    .unwrap_or_else(crate::scroll_inversion);
-                wheel.end_report(&mut pending, inverted);
+                if source.host_mouse.is_none() {
+                    let now = report_time(read_at, wall_at, event.timestamp());
+                    deliver_buttons(buttons.end_report(now), &source, &*cb, &mut pending);
+                    let inverted = report_inverted
+                        .take()
+                        .unwrap_or_else(crate::scroll_inversion);
+                    wheel.end_report(&mut pending, inverted);
+                }
+                // emit() appends SYN_REPORT; flush the physical report exactly once.
                 if emit_report(&mut virtual_device, &mut pending, &path).is_break() {
                     break 'read;
                 }
+            } else if source.host_mouse.is_some() {
+                pending.extend(host_mouse::forward(event, &source, &*cb));
             } else if let Ok(change) = ButtonChange::try_from(event) {
                 // Debounced with the rest of its report, when the report ends.
                 buttons.changed(change);
@@ -687,6 +666,7 @@ fn device_thread(
         deliver_buttons([change], &source, &*cb, &mut pending);
         let _ = emit_report(&mut virtual_device, &mut pending, &path);
     }
+    cb(HookEvent::MouseReaderStopped);
     debug!("hook stopped on {}", path.display());
     // Dropping `device` releases the exclusive grab, restoring normal input delivery.
 }
@@ -1042,7 +1022,10 @@ mod tests {
                 self.rel.as_deref(),
                 self.abs.as_deref(),
                 &self.props,
-                self.vendor_id,
+                &EventDevice {
+                    vendor_id: Some(self.vendor_id),
+                    ..EventDevice::default()
+                },
             )
         }
     }
@@ -1202,6 +1185,7 @@ mod tests {
             vendor_id: Some(LOGITECH_VENDOR_ID),
             product_id: Some(0xb02a),
             product_name: None,
+            host_mouse: None,
         };
         let seen = std::cell::RefCell::new(None);
         let event = InputEvent::new(EventType::KEY.0, KeyCode::BTN_BACK.0, 1);

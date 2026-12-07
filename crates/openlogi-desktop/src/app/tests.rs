@@ -1154,6 +1154,30 @@ fn record(kind: DeviceKind, capabilities: Option<Capabilities>) -> DeviceRecord 
     }
 }
 
+#[test]
+fn protoarc_offers_its_three_host_buttons_online_and_offline() {
+    use openlogi_core::binding::ButtonId;
+    use openlogi_core::hid::PROTOARC_EM11_NL_DRIVER_ID;
+
+    let mut mouse = record(DeviceKind::Mouse, Some(Capabilities::default()));
+    mouse.driver_id = Some(PROTOARC_EM11_NL_DRIVER_ID.to_owned());
+    for link in [Link::Online, Link::Offline] {
+        mouse.presence = Presence::Listed(link);
+        assert_eq!(
+            DetailTab::tabs_for(&mouse),
+            [DetailTab::Buttons, DetailTab::Device]
+        );
+        assert_eq!(
+            mouse
+                .button_layout()
+                .unwrap()
+                .remappable()
+                .collect::<Vec<_>>(),
+            [ButtonId::MiddleClick, ButtonId::Back, ButtonId::Forward]
+        );
+    }
+}
+
 /// An `svg` without its own text color paints nothing, which left the list
 /// row's transport glyph blank. Every transport must carry the corner color.
 #[gpui::test]

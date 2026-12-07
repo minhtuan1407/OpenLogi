@@ -79,6 +79,18 @@ mod wheel_resolution;
 /// which is what settings are now written under.
 pub(crate) const KNOWN_MOUSE_KEY: &str = "unit:a393cae0";
 
+pub(crate) fn protoarc_mouse() -> StandaloneDevice {
+    use openlogi_core::hid::host_mouse::{protoarc, protoarc_address, protoarc_device};
+
+    let address = protoarc_address(
+        "0005:25A7:FAA0.0001",
+        protoarc::NAME,
+        Some("02:00:00:00:00:01"),
+    )
+    .expect("synthetic Bluetooth mouse");
+    protoarc_device(address)
+}
+
 pub(crate) fn direct_inventory(unit_id: [u8; 4]) -> DeviceInventory {
     DeviceInventory {
         receiver: ReceiverInfo {

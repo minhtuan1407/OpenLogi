@@ -131,6 +131,7 @@ fn source_is_remappable_policy() {
         vendor_id: Some(0),
         product_id: None,
         product_name: Some("Apple Internal Keyboard / Trackpad".into()),
+        host_mouse: None,
     };
     assert!(!source_is_remappable(Some(&trackpad)));
 
@@ -138,6 +139,7 @@ fn source_is_remappable_policy() {
         vendor_id: Some(0x05ac),
         product_id: Some(0x030d),
         product_name: Some("Magic Mouse".into()),
+        host_mouse: None,
     };
     assert!(!source_is_remappable(Some(&apple_mouse)));
 
@@ -145,6 +147,7 @@ fn source_is_remappable_policy() {
         vendor_id: Some(LOGITECH_VENDOR_ID),
         product_id: Some(0xb034),
         product_name: Some("MX Master 3S".into()),
+        host_mouse: None,
     };
     assert!(source_is_remappable(Some(&logi)));
 
@@ -152,6 +155,7 @@ fn source_is_remappable_policy() {
         vendor_id: None,
         product_id: None,
         product_name: Some("Logitech USB Receiver".into()),
+        host_mouse: None,
     };
     assert!(source_is_remappable(Some(&logi_by_name)));
 
@@ -162,6 +166,7 @@ fn source_is_remappable_policy() {
         vendor_id: Some(LOGITECH_VENDOR_ID),
         product_id: Some(0xb00c),
         product_name: Some("Logitech Trackpad".into()),
+        host_mouse: None,
     };
     assert!(!source_is_remappable(Some(&logi_trackpad)));
 }

@@ -10,6 +10,43 @@ fn matches_usb_ble_and_keyboard_hidpp_collections() {
     assert!(!is_hidpp_long_collection(0xff43, 0x0002)); // page right, usage wrong
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn protoarc_hotplug_is_physical_bluetooth_mouse_only_and_cannot_open_hidpp() {
+    use std::path::PathBuf;
+    let mut info = DeviceInfo {
+        id: async_hid::DeviceId::DevPath(PathBuf::from(
+            "/sys/devices/virtual/misc/uhid/0005:25A7:FAA0.0007/hidraw/hidraw8",
+        )),
+        name: "ProtoArc EM11 NL".into(),
+        vendor_id: 0x25a7,
+        product_id: 0xfaa0,
+        usage_page: 1,
+        usage_id: 2,
+        manufacturer: None,
+        serial_number: Some("02:00:00:00:00:01".into()),
+    };
+    assert!(inventory_node(&info));
+    assert!(!is_hidpp_candidate(
+        info.vendor_id,
+        info.product_id,
+        1,
+        2,
+        false
+    ));
+    assert!(node_info(&info).serial_number.is_none());
+    let key = host_mouse_address(&info).unwrap();
+    info.id = async_hid::DeviceId::DevPath(PathBuf::from(
+        "/sys/devices/virtual/misc/uhid/0005:25A7:FAA0.0008/hidraw/hidraw9",
+    ));
+    assert_eq!(host_mouse_address(&info).unwrap(), key);
+    info.usage_id = 6;
+    assert!(!inventory_node(&info));
+    info.usage_id = 2;
+    info.id = async_hid::DeviceId::DevPath(PathBuf::from("/sys/devices/virtual/input/input8"));
+    assert!(!inventory_node(&info));
+}
+
 /// The MX Creative Keypad's only HID++ collection (0xff43 / 0x1a02) must make
 /// its node a candidate — without the table entry it is never opened.
 #[test]

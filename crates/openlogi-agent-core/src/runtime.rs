@@ -900,12 +900,13 @@ impl ActionDispatcher {
     pub(crate) fn try_hook_button_down(
         &self,
         device: Option<&openlogi_hook::EventDevice>,
+        hook_device_key: Option<Arc<str>>,
         button: ButtonId,
         binding: Option<&Binding>,
         target: ActionDispatchTarget,
     ) -> Option<PressToken> {
         self.buttons
-            .try_hook_down_with_target(device, button, binding, target)
+            .try_hook_down_with_target(device, hook_device_key, button, binding, target)
     }
 
     /// Queue one OS-hook up edge from `device` without blocking the callback.

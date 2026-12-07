@@ -295,6 +295,7 @@ async fn diverted_buttons_are_published_before_the_sessions_presses() {
         vendor_id: Some(0x046d),
         product_id: Some(0xc548),
         product_name: None,
+        host_mouse: None,
     };
     let owned = |maps: &SharedHookMaps| {
         maps.read()

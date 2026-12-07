@@ -1,12 +1,10 @@
-//! Which node connect/disconnect events concern a Logitech node.
+//! Which node connect/disconnect events concern a managed node.
 
 use std::collections::HashSet;
 use std::hash::Hash;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use crate::LOGITECH_VENDOR_ID;
-
-/// The Logitech nodes whose removal has not been seen yet.
+/// The managed nodes whose removal has not been seen yet.
 ///
 /// A removed node can no longer be queried, so this is what tells its removal
 /// apart from another vendor's. It is not the handle cache: an enumeration
@@ -14,11 +12,11 @@ use crate::LOGITECH_VENDOR_ID;
 /// enumeration that no longer lists the node.
 ///
 /// Shared between enumerations and the hotplug stream, so it locks itself.
-pub(super) struct LogitechNodes<Id> {
+pub(super) struct InventoryNodes<Id> {
     nodes: Mutex<HashSet<Id>>,
 }
 
-impl<Id> Default for LogitechNodes<Id> {
+impl<Id> Default for InventoryNodes<Id> {
     fn default() -> Self {
         Self {
             nodes: Mutex::new(HashSet::new()),
@@ -26,44 +24,32 @@ impl<Id> Default for LogitechNodes<Id> {
     }
 }
 
-impl<Id: Eq + Hash> LogitechNodes<Id> {
+impl<Id: Eq + Hash> InventoryNodes<Id> {
     fn nodes(&self) -> MutexGuard<'_, HashSet<Id>> {
         self.nodes.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Record the Logitech nodes of an enumeration, given as `(id, vendor_id)`
+    /// Record the managed nodes of an enumeration, given as `(id, managed)`
     /// pairs. A node it no longer lists stays until its removal is read.
-    pub(super) fn enumerated(&self, nodes: impl IntoIterator<Item = (Id, u16)>) {
+    pub(super) fn enumerated(&self, nodes: impl IntoIterator<Item = (Id, bool)>) {
         self.nodes().extend(
             nodes
                 .into_iter()
-                .filter(|&(_, vendor_id)| vendor_id == LOGITECH_VENDOR_ID)
+                .filter(|&(_, managed)| managed)
                 .map(|(id, _)| id),
         );
     }
 
-    /// Whether a node's arrival concerns Logitech, given the vendor ids of the
-    /// devices behind it, or `None` when the node could not be queried. An
-    /// unqueried node counts, since hiding a Logitech arrival costs more than
-    /// one extra rescan, and the rescan it causes records the node if it is one.
-    pub(super) fn arrived(
-        &self,
-        id: Id,
-        vendor_ids: Option<impl IntoIterator<Item = u16>>,
-    ) -> bool {
-        let Some(vendor_ids) = vendor_ids else {
-            return true;
-        };
-        let logitech = vendor_ids
-            .into_iter()
-            .any(|vendor_id| vendor_id == LOGITECH_VENDOR_ID);
-        if logitech {
+    /// An unqueried node also requests a scan. Only a known managed node
+    /// is remembered for its later removal.
+    pub(super) fn arrived(&self, id: Id, managed: Option<bool>) -> bool {
+        if managed == Some(true) {
             self.nodes().insert(id);
         }
-        logitech
+        managed.unwrap_or(true)
     }
 
-    /// Whether a node's removal concerns Logitech.
+    /// Whether a node's removal concerns inventory.
     pub(super) fn departed(&self, id: &Id) -> bool {
         self.nodes().remove(id)
     }
@@ -71,24 +57,21 @@ impl<Id: Eq + Hash> LogitechNodes<Id> {
 
 #[cfg(test)]
 mod tests {
-    use super::LogitechNodes;
-    use crate::LOGITECH_VENDOR_ID;
-
-    const APPLE: u16 = 0x05ac;
+    use super::InventoryNodes;
 
     #[test]
     fn another_vendors_node_raises_nothing_either_way() {
-        let nodes = LogitechNodes::default();
-        nodes.enumerated([(1, APPLE)]);
+        let nodes = InventoryNodes::default();
+        nodes.enumerated([(1, false)]);
         assert!(!nodes.departed(&1), "an enumerated node of another vendor");
-        assert!(!nodes.arrived(2, Some([APPLE, APPLE])));
+        assert!(!nodes.arrived(2, Some(false)));
         assert!(!nodes.departed(&2), "an arrived node of another vendor");
     }
 
     #[test]
     fn a_logitech_arrival_and_its_removal_each_raise_once() {
-        let nodes = LogitechNodes::default();
-        assert!(nodes.arrived(1, Some([LOGITECH_VENDOR_ID])));
+        let nodes = InventoryNodes::default();
+        assert!(nodes.arrived(1, Some(true)));
         assert!(nodes.departed(&1));
         assert!(
             !nodes.departed(&1),
@@ -98,8 +81,8 @@ mod tests {
 
     #[test]
     fn an_unqueried_arrival_raises_but_is_not_recorded() {
-        let nodes = LogitechNodes::default();
-        assert!(nodes.arrived(1, None::<[u16; 0]>));
+        let nodes = InventoryNodes::default();
+        assert!(nodes.arrived(1, None));
         assert!(
             !nodes.departed(&1),
             "only the rescan it caused may record it"
@@ -107,25 +90,25 @@ mod tests {
     }
 
     /// A node that answered its query with no devices is not one that could
-    /// not be queried: nothing behind it is Logitech's.
+    /// not be queried: nothing behind it is managed.
     #[test]
     fn a_queried_node_without_devices_raises_nothing() {
-        let nodes = LogitechNodes::default();
-        assert!(!nodes.arrived(1, Some([])));
+        let nodes = InventoryNodes::default();
+        assert!(!nodes.arrived(1, Some(false)));
         assert!(!nodes.departed(&1));
     }
 
     #[test]
     fn an_enumerated_logitech_nodes_removal_raises() {
-        let nodes = LogitechNodes::default();
-        nodes.enumerated([(1, LOGITECH_VENDOR_ID), (2, APPLE)]);
+        let nodes = InventoryNodes::default();
+        nodes.enumerated([(1, true), (2, false)]);
         assert!(nodes.departed(&1));
     }
 
     #[test]
     fn a_removal_queued_behind_a_later_enumeration_still_raises() {
-        let nodes = LogitechNodes::default();
-        nodes.enumerated([(1, LOGITECH_VENDOR_ID)]);
+        let nodes = InventoryNodes::default();
+        nodes.enumerated([(1, true)]);
         // The node left, and an enumeration ran before its removal was read.
         nodes.enumerated([]);
         assert!(nodes.departed(&1));

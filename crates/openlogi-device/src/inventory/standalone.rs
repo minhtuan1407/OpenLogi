@@ -22,7 +22,7 @@ pub async fn enumerate_standalone(
     let devices = backend.enumerate().await?;
     let devices: Vec<_> = devices
         .into_iter()
-        .filter_map(|device| standalone_device(&device))
+        .filter_map(|device| standalone_device(&device).or_else(|| backend.host_mouse(&device)))
         .collect();
     validate_no_ambiguous_nodes(&devices)?;
     Ok(devices)
@@ -119,8 +119,8 @@ pub(super) fn standalone_device(device: &crate::backend::NodeInfo) -> Option<Sta
 
 /// Reject multiple nodes that the route cannot distinguish safely.
 ///
-/// A serial-bearing pair is distinguishable even when two identical lights
-/// share the same VID/PID/usage tuple. An OS-node identity (`id:…`) is only a
+/// Stable host identities and serial-bearing devices remain distinguishable
+/// when two units share the same VID/PID/usage tuple. An OS-node identity (`id:…`) is only a
 /// transient re-find hint, so two such nodes with the same tuple are
 /// indistinguishable and must not be exposed as independently selectable
 /// devices.
@@ -147,9 +147,16 @@ fn validate_no_ambiguous_nodes(devices: &[StandaloneDevice]) -> Result<(), Inven
             .map(|device| device.address.identity.as_str())
             .collect();
         identities.len() != group.len()
-            || group
-                .iter()
-                .any(|device| !device.address.identity.starts_with("serial:"))
+            || group.iter().any(|device| {
+                openlogi_core::device_order::DeviceStableId::from_parts(
+                    Some(&device.route()),
+                    crate::DIRECT_DEVICE_INDEX,
+                    device.serial_number.as_deref(),
+                    device.unit_id,
+                )
+                .physical_key()
+                .is_none()
+            })
     }) {
         return Err(InventoryError::AmbiguousRawDevice);
     }
@@ -228,6 +235,15 @@ mod tests {
         let devices = vec![raw("id:old"), raw("id:new")];
         assert!(matches!(
             validate_no_ambiguous_nodes(&devices),
+            Err(InventoryError::AmbiguousRawDevice)
+        ));
+    }
+
+    #[test]
+    fn stable_host_mouse_routes_disambiguate_two_units() {
+        validate_no_ambiguous_nodes(&[raw("stable:one"), raw("stable:two")]).unwrap();
+        assert!(matches!(
+            validate_no_ambiguous_nodes(&[raw("stable:one"), raw("stable:one")]),
             Err(InventoryError::AmbiguousRawDevice)
         ));
     }

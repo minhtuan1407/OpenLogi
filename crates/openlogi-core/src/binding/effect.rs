@@ -217,6 +217,19 @@ pub enum Script<'a> {
 }
 
 impl Action {
+    /// Whether a standard host mouse can run this binding through its two
+    /// button edges. Firmware actions and device-specific agent controls need
+    /// another driver. A held modifier and opening an application are host
+    /// operations handled outside the one-shot injector.
+    #[must_use]
+    pub fn is_host_mouse_action(&self) -> bool {
+        match self.effect() {
+            Effect::AgentSide => matches!(self, Self::OpenApplication(_) | Self::HoldModifier(_)),
+            Effect::Script(Script::AppleScript(_)) => false,
+            _ => true,
+        }
+    }
+
     /// Classify this action into the platform-neutral [`Effect`] IR that
     /// `openlogi-inject`'s backends dispatch on.
     ///

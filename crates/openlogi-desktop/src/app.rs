@@ -120,6 +120,9 @@ impl DetailTab {
     ///
     /// [`Capabilities`]: openlogi_core::device::Capabilities
     fn tabs_for(record: &DeviceRecord) -> Vec<Self> {
+        if record.host_buttons_only() {
+            return vec![Self::Buttons, Self::Device];
+        }
         let caps = record.capabilities_or_presumed();
         // Buttons panel is a mouse-model silhouette — only for pointer devices.
         // Keyboards get the Keys panel instead, even when they expose ReprogControls.

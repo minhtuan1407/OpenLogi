@@ -453,7 +453,8 @@ impl Running {
                 #[cfg(target_os = "linux")]
                 let has_devices = matches!(
                     &event,
-                    InventoryEvent::Snapshot { inventories, .. } if !inventories.is_empty()
+                    InventoryEvent::Snapshot { inventories, standalone, .. } if !inventories.is_empty()
+                        || standalone.iter().any(|device| device.driver_id == openlogi_core::hid::PROTOARC_EM11_NL_DRIVER_ID)
                 );
                 self.apply_inventory(event, inventory_refresh).await;
                 #[cfg(target_os = "linux")]

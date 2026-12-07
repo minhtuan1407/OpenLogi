@@ -10,6 +10,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use openlogi_core::hid::LOGITECH_VENDOR_ID;
+use openlogi_core::hid::host_mouse::{linux_input_hid_parent, protoarc, protoarc_address};
 use openlogi_core::uinput;
 
 use crate::PermissionStatus;
@@ -27,15 +28,15 @@ use crate::PermissionStatus;
 /// on two probes called such a system `Granted` while remapping silently did
 /// nothing.
 ///
-/// - `Granted` — all three are accessible.
+/// - `Granted` — the required nodes for the connected devices are accessible.
 /// - `Denied` — any one of them is present but inaccessible.
-/// - `Unknown` — uinput is fine but no Logitech hidraw is connected.
+/// - `Unknown` — uinput is fine but no supported device establishes access.
 #[must_use]
 pub fn input_device_access() -> PermissionStatus {
     Probes {
         uinput_read_write: probe_uinput(),
         hidraw: probe_logitech_hidraw(),
-        event: probe_logitech_event(),
+        event: probe_mouse_events(),
     }
     .into()
 }
@@ -57,6 +58,8 @@ pub(crate) enum HidrawProbe {
 pub(crate) enum EventProbe {
     /// Every matching node opened for reading.
     Readable,
+    /// All are readable and at least one mouse uses evdev without a hidraw writer.
+    HostMouseReadable,
     /// At least one matching node refused `open()`.
     Denied,
     /// No matching node was found to probe.
@@ -85,7 +88,8 @@ impl From<Probes> for PermissionStatus {
             (false, _, _) | (_, HidrawProbe::Denied, _) | (_, _, EventProbe::Denied) => {
                 Self::Denied
             }
-            (true, HidrawProbe::Accessible, _) => Self::Granted,
+            (true, HidrawProbe::Accessible, _)
+            | (true, HidrawProbe::NonePresent, EventProbe::HostMouseReadable) => Self::Granted,
             (true, HidrawProbe::NonePresent, _) => Self::Unknown,
         }
     }
@@ -143,7 +147,7 @@ fn probe_logitech_hidraw() -> HidrawProbe {
     }
 }
 
-/// Probe the Logitech `/dev/input/event*` nodes the hook would grab.
+/// Probe the managed `/dev/input/event*` nodes the hook would grab.
 ///
 /// Read access is what the hook needs: it enumerates event nodes, keeps the
 /// Logitech mice, and grabs them exclusively. `evdev::enumerate` silently skips
@@ -164,7 +168,7 @@ fn probe_logitech_hidraw() -> HidrawProbe {
 /// ACL: a G502 exposes `Logitech G502 HERO Gaming Mouse Keyboard` alongside the
 /// mouse, root-owned, on a correctly configured machine. Counting every node of
 /// a Logitech device would report `Denied` for that, which is a working system.
-/// [`is_hookable_logitech_mouse`] applies the same `clicks && moves` test the
+/// [`event_mouse_driver`] applies the same `clicks && moves` test the
 /// hook's own `is_hookable_mouse` does.
 ///
 /// Clicking and moving is not enough either: the node must also be one the
@@ -174,7 +178,7 @@ fn probe_logitech_hidraw() -> HidrawProbe {
 /// Keys and the Craft on a Unifying receiver — so their nodes stay root-owned
 /// on a correctly configured machine, and their keystrokes stay private.
 /// Counting such a node reported `Denied` (#2365). See [`UdevMouse`].
-fn probe_logitech_event() -> EventProbe {
+fn probe_mouse_events() -> EventProbe {
     let Ok(entries) = fs::read_dir("/dev/input") else {
         return EventProbe::NonePresent;
     };
@@ -191,6 +195,9 @@ pub(crate) trait EventNodes {
     /// The entry's sysfs `device/<attr>`, e.g. `attr(node, "id/vendor")`.
     fn attr(&self, node: &str, attr: &str) -> Option<String>;
 
+    /// Name of the physical HID parent, when this event node has one.
+    fn hid_parent(&self, node: &str) -> Option<String>;
+
     /// What udev's database says the entry is.
     fn udev_mouse(&self, node: &str) -> UdevMouse;
 
@@ -205,6 +212,10 @@ struct SystemNodes;
 impl EventNodes for SystemNodes {
     fn attr(&self, node: &str, attr: &str) -> Option<String> {
         fs::read_to_string(format!("/sys/class/input/{node}/device/{attr}")).ok()
+    }
+
+    fn hid_parent(&self, node: &str) -> Option<String> {
+        linux_input_hid_parent(node.as_ref())
     }
 
     /// udev keys its record of a character device by `c<major>:<minor>`, which
@@ -260,57 +271,56 @@ impl UdevMouse {
     }
 }
 
-/// The decision half of [`probe_logitech_event`], over `/dev/input` entry
+/// The decision half of [`probe_mouse_events`], over `/dev/input` entry
 /// names and what [`EventNodes`] reads about them — so which nodes count is
 /// testable without device nodes. Only a candidate node is opened.
 pub(crate) fn classify_event_nodes<'a>(
     nodes: impl IntoIterator<Item = &'a str>,
     source: &impl EventNodes,
 ) -> EventProbe {
-    fold_event_access(
-        nodes
-            .into_iter()
-            .filter(|node| {
-                node.starts_with("event")
-                    && is_hookable_logitech_mouse(|attr| source.attr(node, attr))
-                    && source.udev_mouse(node) != UdevMouse::NotMouse
-            })
-            .map(|node| source.open(node)),
-    )
+    fold_event_access(nodes.into_iter().filter_map(|node| {
+        if !node.starts_with("event") {
+            return None;
+        }
+        let driver =
+            event_mouse_driver(|attr| source.attr(node, attr), || source.hid_parent(node))?;
+        (source.udev_mouse(node) != UdevMouse::NotMouse).then(|| source.open(node).map(|()| driver))
+    }))
+}
+
+/// Whether the mouse also needs hidraw access.
+#[derive(Clone, Copy)]
+pub(crate) enum MouseDriver {
+    Logitech,
+    Host,
 }
 
 /// Fold each node's open outcome into an [`EventProbe`], denial first.
 ///
-/// Split from [`probe_logitech_event`] so the precedence rule is testable
+/// Split from [`probe_mouse_events`] so the precedence rule is testable
 /// without device nodes — in particular that it does not depend on the order
 /// the nodes happen to be walked in.
 ///
 /// Anything other than `PermissionDenied` (a device unplugged mid-walk, say) is
 /// neither evidence of access nor of its absence, so it is ignored.
 pub(crate) fn fold_event_access(
-    outcomes: impl IntoIterator<Item = Result<(), ErrorKind>>,
+    outcomes: impl IntoIterator<Item = Result<MouseDriver, ErrorKind>>,
 ) -> EventProbe {
-    let mut any_accessible = false;
-    let mut any_denied = false;
-
+    let mut readable = EventProbe::NonePresent;
     for outcome in outcomes {
         match outcome {
-            Ok(()) => any_accessible = true,
-            Err(ErrorKind::PermissionDenied) => any_denied = true,
-            Err(_) => {}
+            Ok(MouseDriver::Host) => readable = EventProbe::HostMouseReadable,
+            Ok(MouseDriver::Logitech) if readable == EventProbe::NonePresent => {
+                readable = EventProbe::Readable;
+            }
+            Err(ErrorKind::PermissionDenied) => return EventProbe::Denied,
+            Ok(MouseDriver::Logitech) | Err(_) => {}
         }
     }
-
-    if any_denied {
-        EventProbe::Denied
-    } else if any_accessible {
-        EventProbe::Readable
-    } else {
-        EventProbe::NonePresent
-    }
+    readable
 }
 
-/// Is this event node a Logitech mouse the hook would grab?
+/// Which driver can grab this physical mouse?
 ///
 /// Vendor comes from sysfs `device/id/vendor` (four hex digits, e.g. `046d`);
 /// the rest mirrors the hook's `is_hookable_mouse`, which needs a device that
@@ -323,21 +333,30 @@ pub(crate) fn fold_event_access(
 /// re-injects, so it passes every other test here — yet its node is created by
 /// the agent, root-owned without a `uaccess` ACL, and never grabbed. Counting it
 /// reported `Denied` whenever the agent was hooking a mouse (#1959).
-fn is_hookable_logitech_mouse(attr: impl Fn(&str) -> Option<String>) -> bool {
-    if attr("name").is_some_and(|name| uinput::is_own_device(name.trim_end_matches('\n'))) {
-        return false;
+fn event_mouse_driver(
+    attr: impl Fn(&str) -> Option<String>,
+    hid_parent: impl FnOnce() -> Option<String>,
+) -> Option<MouseDriver> {
+    let name = attr("name");
+    let name = name.as_deref().unwrap_or_default().trim_end();
+    if uinput::is_own_device(name) {
+        return None;
     }
-    let logitech = attr("id/vendor")
-        .and_then(|vendor| u16::from_str_radix(vendor.trim(), 16).ok())
-        .is_some_and(|vid| vid == LOGITECH_VENDOR_ID);
-    if !logitech {
-        return false;
-    }
+    let vid = u16::from_str_radix(attr("id/vendor")?.trim(), 16).ok()?;
+    let driver = if vid == LOGITECH_VENDOR_ID {
+        MouseDriver::Logitech
+    } else if vid == protoarc::PRODUCT.0
+        && protoarc_address(&hid_parent()?, name, attr("uniq").as_deref()).is_some()
+    {
+        MouseDriver::Host
+    } else {
+        return None;
+    };
     let moves = attr("capabilities/rel").is_some_and(|rel| {
         has_capability_bit(&rel, REL_X_BIT) && has_capability_bit(&rel, REL_Y_BIT)
     });
     let clicks = attr("capabilities/key").is_some_and(|key| has_capability_bit(&key, BTN_LEFT_BIT));
-    moves && clicks
+    (moves && clicks).then_some(driver)
 }
 
 /// `REL_X` / `REL_Y` and `BTN_LEFT` as their kernel event codes, the bit

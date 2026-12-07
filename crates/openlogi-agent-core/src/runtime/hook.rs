@@ -32,6 +32,14 @@ use crate::event_monitor::SharedEventMonitor;
 use crate::flow::FlowInput;
 pub(crate) use diverted::DivertedButtons;
 
+/// Bindings for one independently identified host mouse. It has no HID++
+/// capture or G-Shift layer.
+#[derive(Default)]
+pub(crate) struct HostMouseBindings {
+    pub(crate) bindings: BTreeMap<ButtonId, Binding>,
+    pub(crate) pointer: Option<PointerSelection>,
+}
+
 /// The button maps and HID++ capture observations the OS-hook callback reads,
 /// kept behind ONE lock so a config rebuild publishes one coherent snapshot. A
 /// callback during a device/app switch can never combine one device's bindings
@@ -47,8 +55,10 @@ pub struct HookMaps {
     /// The pointer context that selected this snapshot, or `None` for the
     /// focused policy.
     pub(crate) pointer: Option<PointerSelection>,
+    /// Keys are opaque identities shared by raw inventory and physical input.
+    pub(crate) host_mice: HashMap<String, HostMouseBindings>,
     /// Device whose binding maps this snapshot contains.
-    pub(crate) selected_device: Option<String>,
+    pub(crate) selected_device: Option<Arc<str>>,
     /// The HID++ route of `selected_device`, which names that device's
     /// capture sessions in `diverted_buttons`.
     pub(crate) selected_route: Option<DeviceRoute>,
@@ -63,12 +73,48 @@ pub struct HookMaps {
     pub(crate) shift_held: BTreeSet<String>,
 }
 
+#[derive(Default)]
+struct HookButton {
+    binding: Option<Binding>,
+    gesture: bool,
+    pointer: Option<PointerPress>,
+    diverted: Option<DivertedPress>,
+    device_key: Option<Arc<str>>,
+}
+
 impl HookMaps {
+    /// Resolve the binding and its dispatch context together, while inventory
+    /// and the application profile still describe the same press.
+    fn button(&self, id: ButtonId, source: Option<&EventDevice>) -> HookButton {
+        if let Some(identity) = source.and_then(|source| source.host_mouse.as_deref()) {
+            return self
+                .host_mice
+                .get(identity)
+                .map_or_else(HookButton::default, |mouse| HookButton {
+                    binding: mouse.bindings.get(&id).cloned(),
+                    pointer: mouse.pointer.as_ref().map(|pointer| pointer.press(id)),
+                    ..HookButton::default()
+                });
+        }
+        let (binding, gesture) = self.press_binding(id);
+        HookButton {
+            binding,
+            gesture,
+            pointer: self.pointer_press(id),
+            diverted: self.diverted_press(id, source),
+            device_key: if cfg!(target_os = "linux") && source.is_some() {
+                self.selected_device.clone()
+            } else {
+                None
+            },
+        }
+    }
+
     /// The held G-Shift layer's binding for `id`, which replaces the
     /// selected device's own binding and gestures for the press.
     fn shift_binding(&self, id: ButtonId) -> Option<&Binding> {
         self.selected_device
-            .as_ref()
+            .as_deref()
             .filter(|device| self.shift_held.contains(*device))
             .and_then(|_| self.shift_bindings.get(&id))
     }
@@ -512,26 +558,13 @@ fn handle_button(
     }
     // `try_read` only: a blocking read on the tap thread freezes every pointer
     // event while a config rebuild holds the write lock. Fail open if unavailable.
-    let (binding, is_gesture, pointer, diverted) =
-        hooks.try_read().map_or((None, false, None, None), |maps| {
-            let (binding, is_gesture) = maps.press_binding(id);
-            (
-                binding,
-                is_gesture,
-                maps.pointer_press(id),
-                maps.diverted_press(id, device),
-            )
-        });
-    let phase = match diverted {
+    let button = match hooks.try_read() {
+        Ok(maps) => maps.button(id, device),
+        Err(_) => HookButton::default(),
+    };
+    let phase = match button.diverted {
         Some(diverted) => PressPhase::Diverted(diverted),
-        None => start_press(
-            id,
-            device,
-            binding,
-            is_gesture,
-            ActionDispatchTarget::for_pointer(pointer, capture_safari_pid),
-            dispatcher,
-        ),
+        None => start_press(id, device, button, capture_safari_pid, dispatcher),
     };
     let disposition = phase.disposition();
     // A lifecycle the runtime accepted for this press replaces a lost one on
@@ -553,12 +586,12 @@ fn handle_button(
 fn start_press(
     id: ButtonId,
     device: Option<&EventDevice>,
-    binding: Option<Binding>,
-    is_gesture: bool,
-    target: ActionDispatchTarget,
+    button: HookButton,
+    capture_safari_pid: impl FnOnce() -> Option<i32>,
     dispatcher: &ActionDispatcher,
 ) -> PressPhase {
-    if is_gesture {
+    let target = ActionDispatchTarget::for_pointer(button.pointer, capture_safari_pid);
+    if button.gesture {
         // A refused admission — a second gesture button, or the same button
         // from another device, pressed mid-hold — falls through to the
         // single-action path: the first hold wins and this press still means
@@ -571,16 +604,24 @@ fn start_press(
                     dispatcher.cancel_stale_hook_press(stale);
                 }
                 return dispatcher
-                    .try_hook_button_down(device, id, None, target)
+                    .try_hook_button_down(device, button.device_key, id, None, target)
                     .map_or(PressPhase::Passthrough, |press| PressPhase::HeldAsGesture {
                         hold: GestureHold::new(press, now),
                     });
             }
         }
     }
-    let accepted = binding.and_then(|binding| {
+    let accepted = button.binding.and_then(|binding| {
         (!binding_is_native_click(id, &binding))
-            .then(|| dispatcher.try_hook_button_down(device, id, Some(&binding), target))
+            .then(|| {
+                dispatcher.try_hook_button_down(
+                    device,
+                    button.device_key,
+                    id,
+                    Some(&binding),
+                    target,
+                )
+            })
             .flatten()
     });
     if let Some(press) = accepted {
@@ -790,6 +831,10 @@ pub fn start(
                     EventDisposition::PassThrough
                 }
             }
+        }
+        HookEvent::MouseReaderStopped => {
+            dispatcher.cancel_hook_thread_buttons();
+            EventDisposition::PassThrough
         }
         // Function-key remapper: ordinary actions remain one-shot, while a
         // held chord or held modifiers enter the same down/up/cancel

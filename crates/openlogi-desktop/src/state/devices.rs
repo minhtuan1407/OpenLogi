@@ -125,6 +125,11 @@ pub struct DeviceRecord {
 }
 
 impl DeviceRecord {
+    /// The driver exposes only the standard mouse buttons delivered by the host.
+    pub(crate) fn host_buttons_only(&self) -> bool {
+        self.driver_id.as_deref() == Some(openlogi_core::hid::PROTOARC_EM11_NL_DRIVER_ID)
+    }
+
     /// [`Self::capabilities`], or the set presumed when none is measured:
     /// from the kind, or only the host-side set for a HID++ 1.0 device, whose
     /// DPI or lighting control would have no effect (#2161).

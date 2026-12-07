@@ -209,6 +209,7 @@ fn cancellation_is_scoped_to_one_session() {
             id: PressId(1),
             key: PressKey::new(first_source.clone(), ButtonId::Back),
             generation: 0,
+            hook_device_key: None,
         },
         behavior: PressBehavior::LifecycleOnly,
         target: ActionDispatchTarget::Keyboard,
@@ -218,6 +219,7 @@ fn cancellation_is_scoped_to_one_session() {
             id: PressId(2),
             key: PressKey::new(second_source, ButtonId::Back),
             generation: 0,
+            hook_device_key: None,
         },
         behavior: PressBehavior::LifecycleOnly,
         target: ActionDispatchTarget::Keyboard,
@@ -239,6 +241,7 @@ fn g_key_cancellation_leaves_the_sessions_other_keys_down() {
             id: PressId(id),
             key: PressKey::new(session.clone(), button),
             generation: 0,
+            hook_device_key: None,
         },
         behavior: PressBehavior::LifecycleOnly,
         target: ActionDispatchTarget::Keyboard,
@@ -264,6 +267,7 @@ fn hook_cancellation_leaves_hidpp_presses_active() {
                 ButtonId::Forward,
             ),
             generation: 0,
+            hook_device_key: None,
         },
         behavior: PressBehavior::LifecycleOnly,
         target: ActionDispatchTarget::Keyboard,
@@ -273,6 +277,23 @@ fn hook_cancellation_leaves_hidpp_presses_active() {
 
     assert_eq!(state.cancel_hooks(), vec![hook]);
     assert_eq!(state.release(&hidpp.token.key), Some(hidpp));
+}
+
+#[test]
+fn a_disconnected_mouse_reader_cancels_only_its_own_hold() {
+    let mut state = ButtonState::default();
+    let (protoarc_reader, host_press) = thread::spawn(|| {
+        let hold = Action::HoldShortcut("Ctrl+Space".parse().unwrap()).into();
+        (thread::current().id(), hook_press_bound(1, &hold))
+    })
+    .join()
+    .unwrap();
+    let lift_press = hook_press(2, ButtonId::Back);
+    state.press(host_press.clone());
+    state.press(lift_press.clone());
+
+    assert_eq!(state.cancel_hook_thread(protoarc_reader), vec![host_press]);
+    assert_eq!(state.release(&lift_press.token.key), Some(lift_press));
 }
 
 #[test]
@@ -328,7 +349,7 @@ fn hook_actions_retain_the_press_time_target_across_focus_changes() {
     let input = owner.input();
     let target = ActionDispatchTarget::SafariProcess(417);
     let token = input
-        .try_hook_down_with_target(None, ButtonId::Back, None, target)
+        .try_hook_down_with_target(None, None, ButtonId::Back, None, target)
         .expect("Safari down should be queued");
     let ButtonRuntimeEvent::Started(started) = recv_event(&received) else {
         panic!("down should start the press lifecycle");
@@ -337,6 +358,7 @@ fn hook_actions_retain_the_press_time_target_across_focus_changes() {
 
     input
         .try_hook_down_with_target(
+            None,
             None,
             ButtonId::Forward,
             None,
@@ -426,6 +448,7 @@ fn pointer_change_cancels_old_target_but_preserves_keyboard_and_new_target() {
         let old_press = input
             .try_hook_down_with_target(
                 None,
+                None,
                 ButtonId::Back,
                 Some(&bound),
                 ActionDispatchTarget::for_pointer(Some(PointerPress::distinct(old)), || Some(417)),
@@ -433,6 +456,7 @@ fn pointer_change_cancels_old_target_but_preserves_keyboard_and_new_target() {
             .expect("old down");
         let new_press = input
             .try_hook_down_with_target(
+                None,
                 None,
                 ButtonId::Forward,
                 None,
@@ -484,6 +508,7 @@ fn pointer_change_retargets_a_gesture_hold_instead_of_canceling_it() {
     let current = PointerTarget::Desktop;
     let hold = input
         .try_hook_down_with_target(
+            None,
             None,
             ButtonId::GestureButton,
             None,

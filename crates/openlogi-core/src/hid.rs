@@ -15,6 +15,7 @@ pub mod easy_switch;
 pub mod error;
 pub mod fn_lock;
 pub mod force_sensing;
+pub mod host_mouse;
 pub mod light;
 pub mod onboard;
 pub mod pairing;
@@ -24,6 +25,8 @@ pub mod route;
 pub mod scroll;
 pub mod sidetone;
 pub mod smartshift;
+
+pub use openlogi_device_registry::protoarc::PROTOARC_EM11_NL_DRIVER_ID;
 
 pub use backlight::{
     BacklightChange, BacklightControls, BacklightDuration, BacklightMode, BacklightState,

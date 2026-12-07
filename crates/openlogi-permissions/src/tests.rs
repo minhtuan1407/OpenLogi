@@ -9,11 +9,17 @@ use crate::linux::{EventProbe, HidrawProbe, Probes};
 /// node is not a denial, so it never downgrades a working machine.
 #[test]
 fn every_probe_combination_maps_to_its_verdict() {
-    use EventProbe::{Denied as EventDenied, NonePresent as NoEvent, Readable};
+    use EventProbe::{Denied as EventDenied, HostMouseReadable, NonePresent as NoEvent, Readable};
     use HidrawProbe::{Accessible, Denied as HidrawDenied, NonePresent as NoHidraw};
     use PermissionStatus::{Denied, Granted, Unknown};
 
     let cases = [
+        (true, NoHidraw, HostMouseReadable, Granted),
+        (true, HidrawDenied, HostMouseReadable, Denied),
+        (true, Accessible, HostMouseReadable, Granted),
+        (false, NoHidraw, HostMouseReadable, Denied),
+        (false, Accessible, HostMouseReadable, Denied),
+        (false, HidrawDenied, HostMouseReadable, Denied),
         (true, Accessible, Readable, Granted),
         (true, Accessible, EventDenied, Denied),
         (true, Accessible, NoEvent, Granted),
@@ -50,7 +56,7 @@ fn every_probe_combination_maps_to_its_verdict() {
 mod event_nodes {
     use std::io::ErrorKind;
 
-    use crate::linux::{EventProbe, fold_event_access};
+    use crate::linux::{EventProbe, MouseDriver, fold_event_access};
 
     /// The case Greptile flagged: one readable Logitech node must not mask a
     /// denied one, whichever order the walk happens to reach them in. Stopping
@@ -58,15 +64,18 @@ mod event_nodes {
     /// mouse the hook cannot open.
     #[test]
     fn a_denied_node_outweighs_a_readable_one_in_either_order() {
-        let denied_first = [Err(ErrorKind::PermissionDenied), Ok(())];
-        let readable_first = [Ok(()), Err(ErrorKind::PermissionDenied)];
+        let denied_first = [Err(ErrorKind::PermissionDenied), Ok(MouseDriver::Logitech)];
+        let readable_first = [Ok(MouseDriver::Logitech), Err(ErrorKind::PermissionDenied)];
         assert_eq!(fold_event_access(denied_first), EventProbe::Denied);
         assert_eq!(fold_event_access(readable_first), EventProbe::Denied);
     }
 
     #[test]
     fn all_readable_is_accessible() {
-        assert_eq!(fold_event_access([Ok(()), Ok(())]), EventProbe::Readable);
+        assert_eq!(
+            fold_event_access([Ok(MouseDriver::Logitech), Ok(MouseDriver::Logitech)]),
+            EventProbe::Readable
+        );
     }
 
     #[test]
@@ -83,7 +92,7 @@ mod event_nodes {
             EventProbe::NonePresent
         );
         assert_eq!(
-            fold_event_access([Err(ErrorKind::NotFound), Ok(())]),
+            fold_event_access([Err(ErrorKind::NotFound), Ok(MouseDriver::Logitech)]),
             EventProbe::Readable
         );
     }
@@ -177,12 +186,18 @@ mod event_node_selection {
         fn attr(&self, node: &str, attr: &str) -> Option<String> {
             let value = match attr {
                 "name" => format!("{}\n", self.find(node).name),
+                "id/vendor" if self.find(node).name == "ProtoArc EM11 NL" => "25a7\n".to_owned(),
                 "id/vendor" => "046d\n".to_owned(),
+                "uniq" => "02:00:00:00:00:01\n".to_owned(),
                 "capabilities/rel" => MOUSE_REL.to_owned(),
                 "capabilities/key" => MOUSE_KEY.to_owned(),
                 _ => return None,
             };
             Some(value)
+        }
+
+        fn hid_parent(&self, node: &str) -> Option<String> {
+            (node == "event20").then(|| "0005:25A7:FAA0.0001".to_owned())
         }
 
         fn udev_mouse(&self, node: &str) -> UdevMouse {
@@ -225,6 +240,32 @@ mod event_node_selection {
 
     // Earlier releases' device names are covered where they are recognized,
     // in `openlogi_core::uinput`'s own tests.
+    #[test]
+    fn bluetooth_protoarc_needs_only_its_physical_event_node() {
+        let mouse = Node {
+            entry: "event20",
+            name: "ProtoArc EM11 NL",
+            ..PHYSICAL
+        };
+        let copy = Node {
+            entry: "event21",
+            readable: false,
+            ..mouse
+        };
+        assert_eq!(classify(&[mouse, copy]), EventProbe::HostMouseReadable);
+        assert_eq!(classify(&[copy]), EventProbe::NonePresent);
+        assert_eq!(
+            classify(&[
+                PHYSICAL,
+                Node {
+                    readable: false,
+                    ..mouse
+                }
+            ]),
+            EventProbe::Denied
+        );
+    }
+
     #[test]
     fn our_own_pass_through_mouse_is_ignored() {
         assert_eq!(classify(&[PHYSICAL, PASS_THROUGH]), EventProbe::Readable);

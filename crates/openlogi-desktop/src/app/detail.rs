@@ -1114,43 +1114,18 @@ fn device_details_card(pal: Palette, cx: &mut Context<AppView>) -> impl IntoElem
 }
 
 fn configuration_card(pal: Palette, cx: &mut Context<AppView>) -> impl IntoElement {
-    let device_enabled = AppState::try_read(cx)
+    let state = AppState::try_read(cx);
+    let device_enabled = state
         .and_then(|state| {
             state
                 .current_record()
                 .map(|r| state.device_enabled(&r.config_key))
         })
         .unwrap_or(true);
-    let (binding_count, gesture_count, preset_count, app_profile) = AppState::try_read(cx)
-        .map_or_else(
-            || (0, 0, 0, tr!("profiles.default_profile").to_string()),
-            |state| {
-                (
-                    state.button_bindings().len(),
-                    // Device-level, not scope-level: this card describes the
-                    // device, and a per-app profile holds no gestures at all.
-                    state.device_gesture_binding_count(),
-                    state.dpi_presets().len(),
-                    state.active_profile_name().map_or_else(
-                        || tr!("profiles.default_profile").to_string(),
-                        str::to_owned,
-                    ),
-                )
-            },
-        );
-
     let content = v_flex()
         .gap_3()
         .child(device_enabled_row(device_enabled, pal))
-        .child(detail_list(
-            [
-                (tr!("profiles.active_profile"), app_profile),
-                (tr!("profiles.button_bindings"), binding_count.to_string()),
-                (tr!("profiles.gesture_bindings"), gesture_count.to_string()),
-                (tr!("pointer.dpi_presets"), preset_count.to_string()),
-            ],
-            pal,
-        ))
+        .child(detail_list(configuration_rows(state), pal))
         .child(
             h_flex()
                 .gap_2()
@@ -1174,6 +1149,42 @@ fn configuration_card(pal: Palette, cx: &mut Context<AppView>) -> impl IntoEleme
         Icon::new(IconName::Folder),
         content,
     )
+}
+
+fn configuration_rows(state: Option<&AppState>) -> Vec<(SharedString, String)> {
+    let profile = state.and_then(AppState::active_profile_name).map_or_else(
+        || tr!("profiles.default_profile").to_string(),
+        str::to_owned,
+    );
+    let mut rows = vec![(tr!("profiles.active_profile"), profile)];
+    if let Some(layout) = state
+        .and_then(AppState::current_record)
+        .filter(|record| record.host_buttons_only())
+        .and_then(DeviceRecord::button_layout)
+    {
+        rows.push((
+            tr!("profiles.button_bindings"),
+            layout.remappable().count().to_string(),
+        ));
+    } else {
+        rows.extend([
+            (
+                tr!("profiles.button_bindings"),
+                state.map_or(0, |s| s.button_bindings().len()).to_string(),
+            ),
+            (
+                tr!("profiles.gesture_bindings"),
+                state
+                    .map_or(0, AppState::device_gesture_binding_count)
+                    .to_string(),
+            ),
+            (
+                tr!("pointer.dpi_presets"),
+                state.map_or(0, |s| s.dpi_presets().len()).to_string(),
+            ),
+        ]);
+    }
+    rows
 }
 
 /// "Manage this device": the device-wide switch, labelled On/Off like every
@@ -1313,8 +1324,38 @@ mod tests {
     use crate::services::assets::AssetResolver;
     use crate::services::i18n::LOCALE_LOCK;
     use crate::state::tests::{KNOWN_MOUSE_KEY, direct_inventory};
-    use crate::state::{AppState, Sources};
+    use crate::state::{AppState, DeviceRecord, Sources};
     use crate::ui::theme;
+
+    #[test]
+    fn protoarc_configuration_lists_three_buttons_and_the_active_profile() {
+        let _locale = LOCALE_LOCK.lock().unwrap();
+        let resolver = AssetResolver::new();
+        let (commands, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let mut state = AppState::new(Sources::in_memory(Config::ephemeral(), &resolver, commands));
+        let _events = state.refresh_inventories(
+            &[],
+            &[crate::state::tests::protoarc_mouse()],
+            &resolver,
+            &[],
+        );
+        let index = state
+            .devices()
+            .iter()
+            .position(DeviceRecord::host_buttons_only)
+            .unwrap();
+        let _events = state.select_device(index);
+        assert_eq!(
+            super::configuration_rows(Some(&state)),
+            [
+                (
+                    tr!("profiles.active_profile"),
+                    tr!("profiles.default_profile").to_string()
+                ),
+                (tr!("profiles.button_bindings"), "3".to_owned()),
+            ]
+        );
+    }
 
     /// The camera page, as the window root: presets, preview, and every control.
     struct CameraPage {

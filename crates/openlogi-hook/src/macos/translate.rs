@@ -423,6 +423,7 @@ mod tests {
             vendor_id: Some(crate::LOGITECH_VENDOR_ID),
             product_id: Some(product_id),
             product_name: Some(name.into()),
+            host_mouse: None,
         }
     }
 

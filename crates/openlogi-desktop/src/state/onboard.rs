@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use gpui::App;
-use openlogi_core::binding::{GamingButtons, GamingLayout};
+use openlogi_core::binding::{GamingButtons, GamingLayout, STANDARD_BUTTONS};
 use openlogi_core::config::OnboardMemory;
 use openlogi_core::hid::{OnboardMode, OnboardState};
 
@@ -11,6 +11,17 @@ use super::events::StateEvents;
 use super::load::{Load, OnboardLoad};
 use super::{AppState, StateEvent};
 use crate::state::devices::DeviceRecord;
+
+impl DeviceRecord {
+    /// The physical buttons the editor can assign on this device.
+    pub(crate) fn button_layout(&self) -> Option<&'static GamingLayout> {
+        if self.host_buttons_only() {
+            return Some(&STANDARD_BUTTONS);
+        }
+        GamingButtons::for_device(&self.model_key, self.capabilities.as_ref())
+            .map(GamingButtons::layout)
+    }
+}
 
 impl AppState {
     #[must_use]
@@ -26,15 +37,10 @@ impl AppState {
             .and_then(|record| GamingLayout::for_model_key(&record.model_key))
     }
 
-    /// The buttons the Buttons panel draws for a gaming mouse: its model's
-    /// layout, or the standard buttons for a model nobody has dumped.
+    /// Model or standard HID button layout for the selected mouse.
     #[must_use]
     pub fn current_button_layout(&self) -> Option<&'static GamingLayout> {
-        self.current_record()
-            .and_then(|record| {
-                GamingButtons::for_device(&record.model_key, record.capabilities.as_ref())
-            })
-            .map(GamingButtons::layout)
+        self.current_record().and_then(DeviceRecord::button_layout)
     }
 
     #[must_use]

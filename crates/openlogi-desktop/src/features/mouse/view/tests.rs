@@ -84,6 +84,40 @@ fn assert_forward_binding(cx: &mut VisualTestContext, expected: &Action) {
 }
 
 #[gpui::test]
+fn protoarc_button_picker_saves_a_host_action(cx: &mut TestAppContext) {
+    use crate::state::tests::protoarc_mouse;
+
+    cx.update(gpui_kit::init);
+    install_app_state(cx);
+    cx.update(|cx| {
+        AppState::apply(cx, |state| {
+            state.refresh_inventories(&[], &[protoarc_mouse()], &AssetResolver::new(), &[])
+        });
+        AppState::apply(cx, |state| {
+            let index = state
+                .devices()
+                .iter()
+                .position(DeviceRecord::host_buttons_only)
+                .unwrap();
+            state.select_device(index)
+        });
+    });
+    let (_view, cx) = cx.add_window_view(MouseModelView::new);
+    cx.simulate_resize(size(px(1200.), px(1000.)));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("label-card-Button(DpiToggle)").is_none());
+    click_picker_control(cx, "label-card-Button(Forward)");
+    assert!(cx.debug_bounds("inspector-use-gestures").is_none());
+    click_picker_control(cx, "inspector-current-action");
+    assert!(
+        cx.debug_bounds("inspector-action-CycleDpiPresets")
+            .is_none()
+    );
+    click_picker_control(cx, "inspector-action-Copy");
+    assert_forward_binding(cx, &Action::Copy);
+}
+
+#[gpui::test]
 fn long_bindings_stay_inside_their_label_card(cx: &mut TestAppContext) {
     // #1401: the card's Button base centres its children on the cross axis,
     // so without `items_stretch` the value row keeps its natural width and
@@ -569,7 +603,7 @@ fn a_selected_gesture_can_render_in_the_binding_inspector(cx: &mut TestAppContex
                 selected: view.mode.selection(),
                 bindings: &bindings,
                 layout: None,
-                gesture_maps: &gesture_maps,
+                gesture_maps: Some(&gesture_maps),
                 dpi_gestures: false,
                 virtual_thumbwheel: false,
                 wheel_hold: &BTreeSet::new(),

@@ -63,6 +63,7 @@ const HOLDER_RELEASED: [ButtonCandidate; 1] = [ButtonCandidate {
         vendor_id: Some(0x046d),
         product_id: None,
         product_name: None,
+        host_mouse: None,
     },
     state: ButtonState::Released,
 }];
@@ -676,6 +677,7 @@ fn mouse(index: usize) -> EventDevice {
         vendor_id: Some(if index == 2 { 0x4f53 } else { 0x046d }),
         product_id: Some(u32::try_from(index).unwrap()),
         product_name: None,
+        host_mouse: None,
     }
 }
 

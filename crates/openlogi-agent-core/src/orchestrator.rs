@@ -55,7 +55,7 @@ use crate::notices::LowBatteryWatch;
 use crate::observable::ObservableState;
 use crate::pointer_speed::{AppWrite, ReloadChange, SavedSpeed, SpeedMouse, SpeedWrite};
 use crate::receiver_access::ReceiverAccess;
-use crate::runtime::hook::{HookMaps, SharedHookMaps};
+use crate::runtime::hook::{HookMaps, HostMouseBindings, SharedHookMaps};
 use crate::runtime::scroll::ScrollPreferences;
 use crate::runtime::{PageTurn, PointerSelection};
 use crate::watchers::host_switch::{HostSwitchLink, HostSwitchLinks, LinkedHostSwitch};
@@ -80,10 +80,10 @@ use devices::{
     VOLATILE_REAPPLY_CONFIRM_RETRIES, assignments_changed, build_devices, bump_settings_epoch,
     carry_lifecycle_budgets, changed_follower_cookies, changed_force_sensing,
     config_keeps_os_layout, configured_dpi, configured_force_sensing, configured_report_rate,
-    configured_wheel_mode, host_switch_links, is_hidpp_device, keeps_os_layout, main_wheel_divert,
-    newly_kept_os_layouts, os_layout_appeared, pick_current, plan_disabled_keys_recovery,
-    plan_reapply, published_inventories, reconnect_follower_cookies, same_device_lifecycle,
-    saved_speed, settings_moved, stable_id, wheel_inverted,
+    configured_wheel_mode, host_switch_links, is_hidpp_device, is_hidpp_pointer, keeps_os_layout,
+    main_wheel_divert, newly_kept_os_layouts, os_layout_appeared, pick_current,
+    plan_disabled_keys_recovery, plan_reapply, published_inventories, reconnect_follower_cookies,
+    same_device_lifecycle, saved_speed, settings_moved, stable_id, wheel_inverted,
 };
 
 /// The minimal per-device facts the agent needs: the config key (binding /
@@ -118,6 +118,15 @@ struct AgentDevice {
 }
 
 impl AgentDevice {
+    /// The input hook owns this device's controls and shares this identity
+    /// with inventory. Nothing on this route can service a HID++ write.
+    fn host_mouse_identity(&self) -> Option<&str> {
+        let DeviceRoute::RawHid { identity, .. } = self.route.as_ref()? else {
+            return None;
+        };
+        (self.model_key == openlogi_core::hid::PROTOARC_EM11_NL_DRIVER_ID).then_some(identity)
+    }
+
     /// A reload may adopt the remembered route into a physical key without
     /// another inventory pass. Resolve against the supplied config, not the
     /// key cached when this inventory record was built.
@@ -995,6 +1004,29 @@ impl Orchestrator {
         self.current_device().map(|d| d.config_key.as_str())
     }
 
+    /// The Logitech pointer that supplies the OS mouse hook while the host
+    /// mouse has its own bindings. Selecting a keyboard still selects it for
+    /// keyboard operations, regardless of the inventory order.
+    fn hook_mouse(&self) -> Option<&AgentDevice> {
+        let current = self.current_device()?;
+        if current.kind.is_keyboard_family()
+            && self
+                .devices
+                .iter()
+                .any(|dev| dev.online && dev.host_mouse_identity().is_some())
+        {
+            return self
+                .devices
+                .iter()
+                .find(|dev| dev.online && is_hidpp_pointer(dev));
+        }
+        Some(current)
+    }
+
+    fn hook_mouse_key(&self) -> Option<&str> {
+        self.hook_mouse().map(|device| device.config_key.as_str())
+    }
+
     /// The app whose mouse profile applies, and the pointer target dispatch
     /// revalidates (`None`: dispatch follows focus, unrevalidated).
     ///
@@ -1077,7 +1109,7 @@ impl Orchestrator {
             bindings,
             gestures,
             pointer,
-            selected_device: key.map(str::to_owned),
+            selected_device: key.map(Arc::from),
             // The selected entry's own link: another entry under the same key
             // names a link its capture session is not on.
             selected_route: selected.and_then(|device| device.route.clone()),
@@ -1103,6 +1135,35 @@ impl Orchestrator {
     /// capture state, and bindings share the one lock the callback reads, so
     /// a device switch cannot combine facts from two devices.
     fn publish_hook_maps(&self, mut maps: HookMaps) {
+        let (app, target) = self.mouse_context();
+        for device in &self.devices {
+            let Some(identity) = device.host_mouse_identity() else {
+                continue;
+            };
+            let key = &device.config_key;
+            if !device.online || !self.config.device_enabled(key) {
+                continue;
+            }
+            let mut bindings = self.config.effective_bindings(key, app);
+            bindings.retain(|button, binding| {
+                button.is_os_hook_button()
+                    && match binding {
+                        Binding::Single(action) => action.is_host_mouse_action(),
+                        Binding::LongPress(press) => {
+                            press.short().is_host_mouse_action()
+                                && press.long().is_host_mouse_action()
+                        }
+                        Binding::Gesture(_) | Binding::WheelHold(_) => false,
+                    }
+            });
+            maps.host_mice.insert(
+                identity.to_owned(),
+                HostMouseBindings {
+                    bindings,
+                    pointer: self.pointer_selection(Some(key), app, target),
+                },
+            );
+        }
         match self.shared.hook_maps.write() {
             Ok(mut current) => {
                 maps.shift_held = std::mem::take(&mut current.shift_held);
@@ -1312,8 +1373,8 @@ impl Orchestrator {
 
     /// Rewrite every shared map from the current config + selected device.
     fn rebuild(&self) {
-        let key = self.current_key();
-        self.publish_hook_maps(self.hook_maps_for(self.current_device()));
+        let key = self.hook_mouse_key();
+        self.publish_hook_maps(self.hook_maps_for(self.hook_mouse()));
         self.publish_scroll_inversion(key);
         self.publish_device_runtime();
     }
@@ -1593,7 +1654,7 @@ impl Orchestrator {
 
     /// Physical key and route of one online device inventory can still address.
     fn capture_identity(dev: &AgentDevice) -> Option<(PhysicalDeviceKey, DeviceRoute)> {
-        if !dev.online {
+        if !dev.online || !is_hidpp_device(dev) {
             return None;
         }
         let route = dev.route.clone()?;
@@ -1614,7 +1675,7 @@ impl Orchestrator {
         }
         self.os_mouse_hook_available = available;
         self.publish_capture_plans();
-        let key = self.current_key();
+        let key = self.hook_mouse_key();
         if available {
             self.apply_native_wheel_modes();
             self.publish_scroll_inversion(key);
@@ -1747,10 +1808,16 @@ impl Orchestrator {
             self.reapply_volatile_settings(&devices[idx], &devices);
         }
         self.drive_disabled_keys_recovery(&devices, &targets, &disabled_keys_targets);
+        let host_mouse_present = devices
+            .iter()
+            .any(|dev| dev.host_mouse_identity().is_some());
         let changed = next_current != self.current
             || devices.len() != self.devices.len()
             || devices.iter().zip(&self.devices).any(|(a, b)| {
                 a.config_key != b.config_key
+                    || (a.online != b.online
+                        && (a.host_mouse_identity().is_some()
+                            || (host_mouse_present && is_hidpp_pointer(a))))
                     || a.route != b.route
                     || a.capabilities != b.capabilities
                     || a.light_capabilities != b.light_capabilities
@@ -1950,8 +2017,8 @@ impl Orchestrator {
     /// [`Self::refresh_inventory`] runs: there `dev` and the keyboards that
     /// came online with it would still look offline.
     fn reapply_volatile_settings(&self, dev: &AgentDevice, devices: &[AgentDevice]) {
-        // A disabled device is left fully native — no writes of any kind.
-        if !self.config.device_enabled(&dev.config_key) {
+        // Host-only mice and disabled devices receive no hardware writes.
+        if dev.host_mouse_identity().is_some() || !self.config.device_enabled(&dev.config_key) {
             return;
         }
         let Some(route) = dev.route.clone() else {
@@ -2173,7 +2240,7 @@ impl Orchestrator {
             &self.config,
             dev,
             self.os_mouse_hook_available,
-            self.current_key(),
+            self.hook_mouse_key(),
         )
     }
 
@@ -2325,7 +2392,7 @@ impl Orchestrator {
             return false;
         }
         let previous = std::mem::replace(&mut self.current_app, id);
-        self.publish_hook_maps(self.hook_maps_for(self.current_device()));
+        self.publish_hook_maps(self.hook_maps_for(self.hook_mouse()));
         // Capture plans are app-scoped (per-app binding overlays); republish
         // them with the keyboard's effective bindings.
         self.publish_device_runtime();
@@ -2355,7 +2422,7 @@ impl Orchestrator {
         if self.config.app_settings.mouse_profile_target == MouseProfileTarget::Focused {
             return false;
         }
-        self.publish_hook_maps(self.hook_maps_for(self.current_device()));
+        self.publish_hook_maps(self.hook_maps_for(self.hook_mouse()));
         self.publish_capture_plans();
         previous != self.mouse_context().1
     }

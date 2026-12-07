@@ -65,6 +65,10 @@
 
 Runs on macOS, Linux, and Windows.
 
+This fork also supports the **ProtoArc EM11 NL over Bluetooth on Linux**.
+Open its **Buttons** panel to remap the wheel click and both thumb buttons.
+[Linux setup](docs/INSTALL-linux.md#protoarc-em11-nl-on-this-fork)
+
 ---
 
 ## Beyond Options+

@@ -1,7 +1,7 @@
 use crate::ui::theme::FocusRingStyle as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable, Hsla,
@@ -60,6 +60,12 @@ const CARD_EDGE_INSET: f32 = SIDE_GAP;
 const HOTSPOT_DOT: f32 = 12.;
 /// Left out for a device without an Actions Ring tab.
 const NO_ACTIONS_RING: &[Action] = &[Action::ShowActionsRing];
+static UNAVAILABLE_HOST_MOUSE_ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
+    Action::catalog()
+        .into_iter()
+        .filter(|action| !action.is_host_mouse_action())
+        .collect()
+});
 
 /// The held actions, which only a button press can run.
 fn held_actions(offer_gshift: bool) -> &'static [Action] {
@@ -97,7 +103,7 @@ struct MouseWorkspaceData<'a> {
     layout: Option<&'static GamingLayout>,
     active: Option<MouseControlId>,
     bindings: &'a BTreeMap<ButtonId, Action>,
-    gesture_maps: &'a BTreeMap<ButtonId, BTreeMap<GestureDirection, Action>>,
+    gesture_maps: Option<&'a BTreeMap<ButtonId, BTreeMap<GestureDirection, Action>>>,
     glow: Option<(Arc<GlowGeometry>, Hsla)>,
     thumbwheel: bool,
     dpi_gestures: bool,
@@ -113,7 +119,11 @@ struct MouseWorkspaceData<'a> {
 
 impl<'a> MouseWorkspaceData<'a> {
     fn read(cx: &'a App) -> Option<Self> {
-        AppState::try_read(cx).map(|state| Self {
+        let state = AppState::try_read(cx)?;
+        let host_buttons_only = state
+            .current_record()
+            .is_some_and(DeviceRecord::host_buttons_only);
+        Some(Self {
             asset: state
                 .current_record()
                 .and_then(|record| record.asset.as_ref()),
@@ -122,7 +132,7 @@ impl<'a> MouseWorkspaceData<'a> {
                 .active_button()
                 .map(MouseControlId::from_active_button),
             bindings: state.button_bindings(),
-            gesture_maps: state.gesture_bindings(),
+            gesture_maps: (!host_buttons_only).then(|| state.gesture_bindings()),
             glow: state
                 .current_record()
                 .and_then(|record| keyboard_glow(state, record)),
@@ -145,11 +155,17 @@ impl<'a> MouseWorkspaceData<'a> {
                 state.editing_app().map(|app| profile_name(state, app))
             },
             overridden: state.editing_app_overrides(),
-            extra_actions: held_actions(
-                state.current_gaming_layout().is_some()
-                    && state.binding_layer() == BindingLayer::Normal,
-            ),
-            hidden_actions: if state
+            extra_actions: if host_buttons_only {
+                &[]
+            } else {
+                held_actions(
+                    state.current_gaming_layout().is_some()
+                        && state.binding_layer() == BindingLayer::Normal,
+                )
+            },
+            hidden_actions: if host_buttons_only {
+                &UNAVAILABLE_HOST_MOUSE_ACTIONS
+            } else if state
                 .current_record()
                 .is_none_or(crate::app::offers_actions_ring)
             {
@@ -162,15 +178,13 @@ impl<'a> MouseWorkspaceData<'a> {
 
     fn empty() -> Self {
         static NO_BINDINGS: BTreeMap<ButtonId, Action> = BTreeMap::new();
-        static NO_GESTURE_MAPS: BTreeMap<ButtonId, BTreeMap<GestureDirection, Action>> =
-            BTreeMap::new();
         static NO_WHEEL_HOLD: BTreeSet<ButtonId> = BTreeSet::new();
         Self {
             asset: None,
             layout: None,
             active: None,
             bindings: &NO_BINDINGS,
-            gesture_maps: &NO_GESTURE_MAPS,
+            gesture_maps: None,
             glow: None,
             thumbwheel: false,
             dpi_gestures: false,
@@ -566,7 +580,8 @@ impl Render for MouseModelView {
         } = MouseWorkspaceData::read(cx).unwrap_or_else(MouseWorkspaceData::empty);
 
         let gesture_buttons: Vec<ButtonId> = gesture_maps
-            .keys()
+            .into_iter()
+            .flat_map(BTreeMap::keys)
             .copied()
             .filter(|button| {
                 editing_app.is_none()

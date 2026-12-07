@@ -155,6 +155,12 @@ pub trait HidBackend: Send + Sync {
     /// Every HID node the host currently reports.
     async fn enumerate(&self) -> Result<Vec<NodeInfo>, BackendError>;
 
+    /// A recognized mouse driven entirely by the host input stack. A backend
+    /// returns it only when it can match its physical input source across reconnects.
+    fn host_mouse(&self, _node: &NodeInfo) -> Option<openlogi_core::device::StandaloneDevice> {
+        None
+    }
+
     /// The subset of [`Self::enumerate`] that can carry HID++ traffic.
     ///
     /// Separate from filtering in the caller because part of the answer is

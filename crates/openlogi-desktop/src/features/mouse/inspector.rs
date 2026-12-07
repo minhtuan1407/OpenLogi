@@ -42,7 +42,7 @@ pub(super) struct BindingInspectorData<'a> {
     /// The device's G-series layout, which names the stock functions of its
     /// G buttons. `None` for a device without one.
     pub layout: Option<&'a GamingLayout>,
-    pub gesture_maps: &'a BTreeMap<ButtonId, BTreeMap<GestureDirection, Action>>,
+    pub gesture_maps: Option<&'a BTreeMap<ButtonId, BTreeMap<GestureDirection, Action>>>,
     pub dpi_gestures: bool,
     /// The device reports raw wheel on Back/Forward, so holding one can
     /// scroll sideways (`Capabilities::virtual_thumbwheel`).
@@ -199,7 +199,7 @@ fn button_inspector(
     pal: Palette,
     cx: &Context<MouseModelView>,
 ) -> gpui::Div {
-    let gesture_map = data.gesture_maps.get(&button);
+    let gesture_map = data.gesture_maps.and_then(|maps| maps.get(&button));
     let overridden = data
         .overridden
         .is_some_and(|overrides| overrides.contains_key(&button));
@@ -220,6 +220,8 @@ fn button_inspector(
         .get(&button)
         .cloned()
         .unwrap_or_else(|| default_binding_on(data.layout, button));
+    let offer_gestures =
+        data.gesture_maps.is_some() && can_enable_gestures(button, data.editing_app);
     let observer = picker.view.clone();
     let on_pick: PickFn = Rc::new(move |action, _window, cx| {
         AppState::apply(cx, |state| state.commit_binding(button, action));
@@ -260,7 +262,7 @@ fn button_inspector(
                     }),
             )
         })
-        .when(can_enable_gestures(button, data.editing_app), |panel| {
+        .when(offer_gestures, |panel| {
             let observer = picker.view.clone();
             let unavailable = button == ButtonId::DpiToggle && !data.dpi_gestures;
             panel
@@ -1305,7 +1307,7 @@ mod tests {
             selected: None,
             bindings,
             layout: None,
-            gesture_maps,
+            gesture_maps: Some(gesture_maps),
             dpi_gestures: false,
             extra_actions: &[],
             hidden_actions: &[],

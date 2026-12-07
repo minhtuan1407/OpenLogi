@@ -153,6 +153,7 @@ pub(super) fn sender_device_info(sender_id: u64) -> SenderDeviceInfo {
                         vendor_id: num_prop("VendorID").or_else(|| num_prop("idVendor")),
                         product_id: num_prop("ProductID").or_else(|| num_prop("idProduct")),
                         product_name,
+                        host_mouse: None,
                     },
                 };
                 // SAFETY: `service` is a live io_object_t we own.

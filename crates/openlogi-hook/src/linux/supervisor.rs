@@ -26,7 +26,7 @@ use std::time::Duration;
 use evdev::Device;
 use tracing::{error, info, warn};
 
-use crate::{EventDisposition, HookError, HookEvent};
+use crate::{EventDevice, EventDisposition, HookError, HookEvent};
 
 /// How long a re-created node can wait to be hooked when neither inotify nor
 /// a device-thread exit announces it.
@@ -82,9 +82,11 @@ pub(super) fn start(cb: Callback) -> Result<Running, HookError> {
         watch,
         workers: Vec::with_capacity(devices.len()),
     };
-    for (path, device) in devices {
+    for (path, device, source) in devices {
         // On error, dropping `supervisor` stops the workers already started.
-        supervisor.spawn(path, device).map_err(HookError::Linux)?;
+        supervisor
+            .spawn(path, device, source)
+            .map_err(HookError::Linux)?;
     }
     let wake_tx = Arc::clone(&supervisor.wake_tx);
     let thread = thread::Builder::new()
@@ -270,7 +272,7 @@ impl Supervisor {
         for worker in stale {
             join(worker);
         }
-        for (path, device) in super::find_mouse_devices() {
+        for (path, device, source) in super::find_mouse_devices() {
             if self.workers.iter().any(|worker| worker.path == path) {
                 continue;
             }
@@ -280,14 +282,14 @@ impl Supervisor {
                 device.name().unwrap_or("unnamed")
             );
             info!("hooking {shown}, which appeared after the hook started");
-            if let Err(e) = self.spawn(path, device) {
+            if let Err(e) = self.spawn(path, device, source) {
                 warn!("failed to hook {shown}: {e} — retrying at the next rescan");
             }
         }
     }
 
     /// Start a device thread for `device` and record its claim on `path`.
-    fn spawn(&mut self, path: PathBuf, device: Device) -> io::Result<()> {
+    fn spawn(&mut self, path: PathBuf, device: Device, source: EventDevice) -> io::Result<()> {
         let node = opened_inode(&device)?;
         let virtual_device = super::build_virtual_device(&device)?;
         let (stop_rx, stop_tx) = super::create_pipe()?;
@@ -305,7 +307,15 @@ impl Supervisor {
                 // Dropped after `device_thread` returns, so after the device
                 // and its grab are released.
                 let _notice = notice;
-                super::device_thread(thread_path, device, virtual_device, cb, stop, stop_rx);
+                super::device_thread(
+                    thread_path,
+                    device,
+                    source,
+                    virtual_device,
+                    cb,
+                    stop,
+                    stop_rx,
+                );
             })?;
         self.workers.push(Worker {
             path,
