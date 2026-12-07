@@ -20,6 +20,7 @@ mod file;
 mod flow;
 mod function_key;
 mod gestures;
+mod host_channels;
 mod host_pointer;
 mod identity;
 mod key_trigger;
@@ -50,7 +51,11 @@ pub use flow::{
     FlowPeer, FlowPeerName, FlowPublicKey, SELF_CHANNEL,
 };
 pub use function_key::FunctionKey;
-pub use host_pointer::{HostPointerSettings, HostSpeed, HostThumbButton, PrecisionSpeed};
+pub use host_channels::{HostChannel, HostChannelLabels};
+pub use host_pointer::{
+    HostCalibration, HostEffectiveDpi, HostPointerSettings, HostPreset, HostSensorDpi, HostSpeed,
+    HostThumbButton, PrecisionSpeed, host_dpi_presets,
+};
 pub use identity::canonical_device_key;
 pub use key_trigger::{KeyModifiers, KeyTrigger, KeyboardConfig, ParseTriggerError};
 pub use revision::ConfigRevision;
@@ -70,6 +75,9 @@ use crate::binding::{Binding, ButtonId, GestureDirection};
 /// The schema version the current build produces. Bumped whenever the
 /// persisted shape or enum vocabulary changes; readers inspect this value
 /// before consuming the rest of the file.
+///
+/// v13 adds optional calibrated host sensitivity, moves host wheel holds into
+/// the button bindings, and adds optional physical channel labels.
 ///
 /// v12 adds per-device host pointer and wheel controls. Earlier files retain
 /// native movement and scrolling until a control is configured.
@@ -137,7 +145,7 @@ use crate::binding::{Binding, ButtonId, GestureDirection};
 /// next save; [`Config::load_from_path`] accepts supported versions `1` through
 /// [`SCHEMA_VERSION`] so an invalid or forward file fails loudly instead of
 /// silently losing bindings.
-pub const SCHEMA_VERSION: u32 = 12;
+pub const SCHEMA_VERSION: u32 = 13;
 
 /// Top-level config document.
 #[derive(Debug, Clone, Serialize, Deserialize)]

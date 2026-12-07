@@ -88,6 +88,12 @@ animate_desktop_switch_description = "Forrige skrivebord og Neste skrivebord gli
 openlogi = "OpenLogi"
 
 [device]
+host_channels = "Tilkoblingskanaler"
+host_channels_help = "Bytt kanal med knappen på undersiden av musen. Navnene lagres på denne datamaskinen."
+host_channel_receiver = "2,4 GHz-mottaker"
+host_channel_bluetooth = "Bluetooth %{number}"
+host_channel_label = "Navn på %{channel}"
+host_channel_label_help = "La feltet stå tomt for å fjerne navnet."
 no_devices_connected = "Ingen enhet tilkoblet"
 devices = "Enheter"
 device_count_plural = "%{count} enheter"
@@ -248,6 +254,14 @@ select_device_button_description = "Velg en knapp på enheten for å endre funks
 remove_profile_description = "Dette sletter profilens egendefinerte knappetilordninger. Standardtilordninger påvirkes ikke."
 
 [pointer]
+host_hold_conflict = "En bevegelse, et langt trykk, handlingsringen eller en handling som krever at knappen holdes inne, bruker knappen fra du trykker til du slipper. Velg en handling for et kort trykk under Knapper for å bruke knappen her."
+host_momentum = "Fortsett rullingen etter rask rulling"
+host_momentum_description = "Drei hjulet raskt flere ganger for å la rullingen fortsette. Drei det igjen eller trykk på en museknapp for å stoppe."
+host_both_buttons = "Begge"
+host_sensor_dpi = "Musens fysiske DPI-innstilling"
+host_sensor_dpi_help = "Tell de røde blinkene når du trykker på musens DPI-knapp. Ett blink betyr 1000, to betyr 1600 og tre betyr 2400."
+host_effective_dpi = "Effektiv DPI"
+host_effective_dpi_help = "OpenLogi skalerer pekerbevegelsen på denne datamaskinen. Musens DPI-knapp styrer fortsatt sensorens følsomhet."
 host_scroll_speed = "Rullehastighet"
 host_precision_speed = "Hastighet i presisjonsmodus"
 host_precision_button = "Presisjonsmodus"

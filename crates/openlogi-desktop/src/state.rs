@@ -96,6 +96,7 @@ mod flow;
 mod fn_lock;
 mod force_sensing;
 mod gaming_keys;
+mod host_channels;
 mod host_switch;
 mod inventory;
 mod light;

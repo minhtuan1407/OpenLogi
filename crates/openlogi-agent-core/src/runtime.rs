@@ -10,12 +10,13 @@ pub mod hook;
 mod pointer;
 pub mod scroll;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError, RwLock, mpsc};
 use std::time::{Duration, Instant};
 
 use openlogi_core::binding::{Action, Binding, ButtonId, Effect};
+use openlogi_core::config::HostPreset;
 use tracing::{debug, info, warn};
 
 use self::button::{
@@ -72,9 +73,14 @@ pub enum ActionRequest {
     ShowActionsRing {
         /// The pressing device.
         device_key: Option<String>,
+        /// Exact press when a physical release can select a slot.
+        trigger: Option<u64>,
     },
     /// A button whose press opened the Actions Ring was released.
-    ActionsRingTriggerReleased,
+    ActionsRingTriggerReleased {
+        /// The physical press whose button was released.
+        trigger: u64,
+    },
     /// Turn the pressing keypad's binding page.
     TurnKeypadPage {
         /// The pressing device.
@@ -89,6 +95,25 @@ pub enum ActionRequest {
         device_key: Option<String>,
         /// The zero-based channel.
         slot: u8,
+    },
+    /// Save one calibrated host preset for the mouse that sent the press.
+    HostPreset {
+        /// The host mouse's physical config key.
+        device_key: String,
+        /// Which member of its saved list to select.
+        preset: HostPreset,
+    },
+    /// Toggle the origin's software precision multiplier between its set speed and full speed.
+    HostPrecisionToggle {
+        /// The host mouse's physical config key.
+        device_key: String,
+    },
+    /// Start or end a momentary low-DPI hold on the originating host mouse.
+    HostDpiShift {
+        /// The host mouse's physical config key.
+        device_key: String,
+        /// Whether at least one shift control is held.
+        held: bool,
     },
     /// A DPI or pointer-speed write an action made to the mouse at `route`
     /// settled. The mouse broadcasts nothing for a host write, so the agent
@@ -260,7 +285,10 @@ struct ActionExecutor {
 fn agent_request(action: &Action, device_key: Option<&str>) -> Option<ActionRequest> {
     let device_key = device_key.map(str::to_owned);
     match action {
-        Action::ShowActionsRing => Some(ActionRequest::ShowActionsRing { device_key }),
+        Action::ShowActionsRing => Some(ActionRequest::ShowActionsRing {
+            device_key,
+            trigger: None,
+        }),
         Action::PreviousKeypadPage => Some(ActionRequest::TurnKeypadPage {
             device_key,
             turn: PageTurn::Previous,
@@ -276,6 +304,14 @@ fn agent_request(action: &Action, device_key: Option<&str>) -> Option<ActionRequ
 }
 
 impl ActionExecutor {
+    fn host_dpi_key(&self, device_key: Option<&str>) -> Option<String> {
+        self.dpi_cycle
+            .read()
+            .ok()?
+            .host_key(device_key)
+            .map(str::to_owned)
+    }
+
     fn dispatch(&self, action: &Action, device_key: Option<&str>) {
         self.dispatch_to(action, device_key, ActionDispatchTarget::capture());
     }
@@ -473,7 +509,18 @@ impl ActionExecutor {
     }
 
     fn dispatch_to(&self, action: &Action, device_key: Option<&str>, target: ActionDispatchTarget) {
-        if let Some(request) = agent_request(action, device_key) {
+        let host_request = if *action == Action::TogglePrecisionMode {
+            self.host_dpi_key(device_key)
+                .map(|device_key| ActionRequest::HostPrecisionToggle { device_key })
+        } else {
+            HostPreset::for_action(action).and_then(|preset| {
+                Some(ActionRequest::HostPreset {
+                    device_key: self.host_dpi_key(device_key)?,
+                    preset,
+                })
+            })
+        };
+        if let Some(request) = host_request.or_else(|| agent_request(action, device_key)) {
             if self.requests.send(request).is_err() {
                 warn!(action = %action.label(), "agent runtime unavailable — request ignored");
             }
@@ -620,6 +667,7 @@ fn log_bound_action(control: &PressControl, action: &Action) {
 /// returns to the DPI read from the mouse before the shift.
 #[derive(Default)]
 struct HeldDpiShifts {
+    host_presses: HashMap<PressToken, String>,
     by_press: HashMap<PressToken, String>,
     by_device: HashMap<String, HeldDpiShift>,
 }
@@ -641,7 +689,18 @@ impl HeldDpiShift {
 
 impl HeldDpiShifts {
     fn start(&mut self, executor: &ActionExecutor, press: &PressToken, device_key: Option<&str>) {
-        if self.by_press.contains_key(press) {
+        if self.by_press.contains_key(press) || self.host_presses.contains_key(press) {
+            return;
+        }
+        if let Some(key) = executor.host_dpi_key(device_key) {
+            let first = !self.host_presses.values().any(|existing| existing == &key);
+            self.host_presses.insert(press.clone(), key.clone());
+            if first {
+                let _ = executor.requests.send(ActionRequest::HostDpiShift {
+                    device_key: key,
+                    held: true,
+                });
+            }
             return;
         }
         let shift = executor.dpi_cycle.read().ok().and_then(|cycles| {
@@ -681,6 +740,15 @@ impl HeldDpiShifts {
     }
 
     fn end(&mut self, executor: &ActionExecutor, press: &PressToken) {
+        if let Some(key) = self.host_presses.remove(press) {
+            if !self.host_presses.values().any(|existing| existing == &key) {
+                let _ = executor.requests.send(ActionRequest::HostDpiShift {
+                    device_key: key,
+                    held: false,
+                });
+            }
+            return;
+        }
         let Some(device) = self.by_press.remove(press) else {
             return;
         };
@@ -731,10 +799,6 @@ struct ButtonEventHandler {
     executor: ActionExecutor,
     held: HeldShortcuts,
     held_dpi: HeldDpiShifts,
-    /// Presses that opened the Actions Ring as they went down. Releasing one
-    /// can choose a slot; a ring a gesture or a long press opened stays open
-    /// past the release that follows it.
-    ring_triggers: HashSet<PressToken>,
 }
 
 impl ButtonEventHandler {
@@ -743,7 +807,6 @@ impl ButtonEventHandler {
             executor,
             held: HeldShortcuts::default(),
             held_dpi: HeldDpiShifts::default(),
-            ring_triggers: HashSet::new(),
         }
     }
 
@@ -755,9 +818,21 @@ impl ButtonEventHandler {
                         log_bound_action(press.control(), action);
                     }
                     if matches!(action, Action::ShowActionsRing) {
-                        self.ring_triggers.insert(press.token().clone());
+                        let open = ActionRequest::ShowActionsRing {
+                            device_key: press.device_key().map(str::to_owned),
+                            trigger: Some(press.token().sequence()),
+                        };
+                        if self.executor.requests.send(open).is_err() {
+                            warn!("agent runtime unavailable — Actions Ring press ignored");
+                        }
+                    } else {
+                        self.start_action(
+                            press.token(),
+                            action,
+                            press.device_key(),
+                            press.target(),
+                        );
                     }
-                    self.start_action(press.token(), action, press.device_key(), press.target());
                 }
             }
             ButtonRuntimeEvent::Triggered { press, action } => {
@@ -771,12 +846,14 @@ impl ButtonEventHandler {
                 self.held_dpi.end(&self.executor, press.token());
                 // A canceled press may never have been let go, so it chooses
                 // nothing and the ring stays open for the pointer.
-                if self.ring_triggers.remove(press.token())
+                if matches!(press.start_action(), Some(Action::ShowActionsRing))
                     && reason == EndReason::Released
                     && self
                         .executor
                         .requests
-                        .send(ActionRequest::ActionsRingTriggerReleased)
+                        .send(ActionRequest::ActionsRingTriggerReleased {
+                            trigger: press.token().sequence(),
+                        })
                         .is_err()
                 {
                     warn!("agent runtime unavailable — Actions Ring release ignored");
@@ -1142,6 +1219,69 @@ mod tests {
         }
     }
 
+    #[test]
+    fn protoarc_sensitivity_buttons_keep_the_source_across_selection_and_overlapping_holds() {
+        let mut executor = executor_with(Arc::default());
+        let (requests, mut events) = tokio::sync::mpsc::unbounded_channel();
+        executor.requests = requests;
+        {
+            let mut cycles = executor.dpi_cycle.write().unwrap();
+            cycles.selected = Some("lift".to_owned());
+            cycles.host_keys.insert("host-mouse".to_owned());
+        }
+        for (action, preset) in [
+            (Action::CycleDpiPresets, HostPreset::Cycle),
+            (Action::NextDpiPreset, HostPreset::Next),
+            (Action::PreviousDpiPreset, HostPreset::Previous),
+            (Action::SetDpiPreset(2), HostPreset::Index(2)),
+        ] {
+            executor.dispatch(&action, Some("host-mouse"));
+            assert_eq!(
+                events.try_recv(),
+                Ok(ActionRequest::HostPreset {
+                    device_key: "host-mouse".into(),
+                    preset
+                })
+            );
+        }
+        executor.dispatch(&Action::TogglePrecisionMode, Some("host-mouse"));
+        assert_eq!(
+            events.try_recv(),
+            Ok(ActionRequest::HostPrecisionToggle {
+                device_key: "host-mouse".into()
+            })
+        );
+        let mut held = HeldDpiShifts::default();
+        let back = PressToken::hook_for_test(1, ButtonId::Back);
+        let middle = PressToken::hook_for_test(2, ButtonId::MiddleClick);
+        held.start(&executor, &back, Some("host-mouse"));
+        held.start(&executor, &middle, Some("host-mouse"));
+        held.end(&executor, &back);
+        assert_eq!(
+            events.try_recv(),
+            Ok(ActionRequest::HostDpiShift {
+                device_key: "host-mouse".into(),
+                held: true
+            })
+        );
+        assert_eq!(
+            events.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+        );
+        held.end(&executor, &middle);
+        assert_eq!(
+            events.try_recv(),
+            Ok(ActionRequest::HostDpiShift {
+                device_key: "host-mouse".into(),
+                held: false
+            })
+        );
+        assert_eq!(
+            events.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+        );
+    }
+
     /// The MX Ergo's precision button keeps its default Cycle DPI Presets
     /// binding. The mouse has no DPI presets and scales its pointer with
     /// `0x2205`, so each press switches precision mode instead of being
@@ -1293,7 +1433,8 @@ mod tests {
         assert_eq!(
             ring_rx.try_recv(),
             Ok(ActionRequest::ShowActionsRing {
-                device_key: Some("mouse".to_owned())
+                device_key: Some("mouse".to_owned()),
+                trigger: None,
             })
         );
     }
@@ -1320,23 +1461,27 @@ mod tests {
         .expect("the button worker must start");
         let buttons = runtime.dispatcher().buttons;
         let ring = Binding::Single(Action::ShowActionsRing);
-        let opened = ActionRequest::ShowActionsRing { device_key: None };
-
-        buttons
+        let first = buttons
             .try_hook_down(ButtonId::MiddleClick, Some(&ring))
             .expect("the press must be accepted");
         assert!(buttons.try_hook_up(None, ButtonId::MiddleClick));
-        assert_eq!(received.blocking_recv(), Some(opened.clone()));
+        let opened = |press: &PressToken| ActionRequest::ShowActionsRing {
+            device_key: None,
+            trigger: Some(press.sequence()),
+        };
+        assert_eq!(received.blocking_recv(), Some(opened(&first)));
         assert_eq!(
             received.blocking_recv(),
-            Some(ActionRequest::ActionsRingTriggerReleased)
+            Some(ActionRequest::ActionsRingTriggerReleased {
+                trigger: first.sequence()
+            })
         );
 
-        buttons
+        let second = buttons
             .try_hook_down(ButtonId::MiddleClick, Some(&ring))
             .expect("the press must be accepted");
         buttons.cancel_hook_thread();
-        assert_eq!(received.blocking_recv(), Some(opened));
+        assert_eq!(received.blocking_recv(), Some(opened(&second)));
         runtime.shutdown();
         assert!(
             received.try_recv().is_err(),

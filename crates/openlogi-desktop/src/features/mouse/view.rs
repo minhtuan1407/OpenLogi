@@ -67,6 +67,13 @@ static UNAVAILABLE_HOST_MOUSE_ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| 
         .collect()
 });
 
+static UNCALIBRATED_HOST_MOUSE_ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
+    Action::catalog()
+        .into_iter()
+        .filter(|action| !action.is_host_mouse_action() || action.requires_host_dpi_calibration())
+        .collect()
+});
+
 /// The held actions, which only a button press can run.
 fn held_actions(offer_gshift: bool) -> &'static [Action] {
     const ACTIONS: [Action; 2] = [Action::DpiShift, Action::GShift];
@@ -112,7 +119,7 @@ struct MouseWorkspaceData<'a> {
     editing_app: Option<String>,
     overridden: Option<&'a BTreeMap<ButtonId, Action>>,
     /// Actions the picker offers beyond the catalog.
-    extra_actions: &'static [Action],
+    extra_actions: std::borrow::Cow<'static, [Action]>,
     /// Catalog actions the picker leaves out.
     hidden_actions: &'static [Action],
 }
@@ -120,9 +127,12 @@ struct MouseWorkspaceData<'a> {
 impl<'a> MouseWorkspaceData<'a> {
     fn read(cx: &'a App) -> Option<Self> {
         let state = AppState::try_read(cx)?;
-        let host_buttons_only = state
+        let host_mouse = state
             .current_record()
             .is_some_and(DeviceRecord::is_host_mouse);
+        let calibrated = state
+            .current_host_pointer()
+            .is_some_and(|(_, settings)| settings.calibration.is_some());
         Some(Self {
             asset: state
                 .current_record()
@@ -132,7 +142,7 @@ impl<'a> MouseWorkspaceData<'a> {
                 .active_button()
                 .map(MouseControlId::from_active_button),
             bindings: state.button_bindings(),
-            gesture_maps: (!host_buttons_only).then(|| state.gesture_bindings()),
+            gesture_maps: Some(state.gesture_bindings()),
             glow: state
                 .current_record()
                 .and_then(|record| keyboard_glow(state, record)),
@@ -146,8 +156,7 @@ impl<'a> MouseWorkspaceData<'a> {
                 .is_some_and(|capabilities| capabilities.dpi_gestures),
             virtual_thumbwheel: state
                 .current_record()
-                .and_then(|record| record.capabilities)
-                .is_some_and(|capabilities| capabilities.virtual_thumbwheel),
+                .is_some_and(DeviceRecord::supports_wheel_hold),
             wheel_hold: state.wheel_hold_buttons(),
             editing_app: if state.binding_layer() == BindingLayer::GShift {
                 Some(tr!("actions.g_shift").to_string())
@@ -155,15 +164,22 @@ impl<'a> MouseWorkspaceData<'a> {
                 state.editing_app().map(|app| profile_name(state, app))
             },
             overridden: state.editing_app_overrides(),
-            extra_actions: if host_buttons_only {
-                &[]
+            extra_actions: if host_mouse {
+                let mut actions = state.host_preset_actions();
+                if calibrated {
+                    actions.push(Action::DpiShift);
+                }
+                actions.into()
             } else {
                 held_actions(
                     state.current_gaming_layout().is_some()
                         && state.binding_layer() == BindingLayer::Normal,
                 )
+                .into()
             },
-            hidden_actions: if host_buttons_only {
+            hidden_actions: if host_mouse && !calibrated {
+                &UNCALIBRATED_HOST_MOUSE_ACTIONS
+            } else if host_mouse {
                 &UNAVAILABLE_HOST_MOUSE_ACTIONS
             } else if state
                 .current_record()
@@ -192,7 +208,7 @@ impl<'a> MouseWorkspaceData<'a> {
             wheel_hold: &NO_WHEEL_HOLD,
             editing_app: None,
             overridden: None,
-            extra_actions: &[],
+            extra_actions: std::borrow::Cow::Borrowed(&[]),
             hidden_actions: &[],
         }
     }
@@ -268,6 +284,8 @@ impl MouseModelView {
                 event,
                 StateEvent::ForegroundChanged
                     | StateEvent::BindingsChanged(_)
+                    | StateEvent::DeviceConfigChanged(_)
+                    | StateEvent::DpiChanged(_)
                     | StateEvent::LightingChanged(_)
                     | StateEvent::ForceSensingChanged(_)
             )
@@ -650,7 +668,7 @@ impl Render for MouseModelView {
                 editing_app: editing_app.as_deref(),
                 overridden,
                 press_force: PressForce::of(force_sensing.as_ref(), self.press_force()),
-                extra_actions,
+                extra_actions: &extra_actions,
                 hidden_actions,
             },
             self.action_picker_context(&view),

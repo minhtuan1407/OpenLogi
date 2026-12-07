@@ -18,6 +18,36 @@ use crate::binding::{
 use crate::device_order::PhysicalDeviceKey;
 
 impl Config {
+    /// Fold the original host Pointer control into the per-button wheel binding.
+    /// Preserve any gesture or independent long press the owner explicitly set.
+    #[cfg(feature = "fs")]
+    pub(super) fn migrate_host_wheel_holds(&mut self) {
+        let mut holds = Vec::new();
+        for (key, device) in &mut self.devices {
+            if !device.is_protoarc(key) {
+                continue;
+            }
+            for button in [ButtonId::Back, ButtonId::Forward] {
+                device.reconcile_host_button(key, button);
+            }
+            if let Some(button) = device
+                .host_pointer
+                .horizontal_button
+                .take()
+                .map(super::HostThumbButton::button_id)
+                && matches!(
+                    device.bindings.get(&button),
+                    None | Some(Binding::Single(_))
+                )
+            {
+                holds.push((key.clone(), button));
+            }
+        }
+        for (key, button) in holds {
+            self.set_wheel_hold(&key, button, true);
+        }
+    }
+
     /// The single button the pre-v4 owner-locked runtime would have dispatched
     /// gestures from, inferred from the binding shapes — the owner-lock-era
     /// resolution rule, retained solely for

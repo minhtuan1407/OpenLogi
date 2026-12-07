@@ -88,6 +88,12 @@ animate_desktop_switch_description = "Scrivania precedente e Scrivania successiv
 openlogi = "OpenLogi"
 
 [device]
+host_channels = "Canali di connessione"
+host_channels_help = "Cambia canale con il pulsante sotto il mouse. Le etichette sono salvate su questo computer."
+host_channel_receiver = "Ricevitore a 2,4 GHz"
+host_channel_bluetooth = "Bluetooth %{number}"
+host_channel_label = "Etichetta per %{channel}"
+host_channel_label_help = "Lascia il campo vuoto per rimuovere l’etichetta."
 no_devices_connected = "Nessun dispositivo connesso"
 devices = "Dispositivi"
 device_count_plural = "%{count} dispositivi"
@@ -248,6 +254,14 @@ select_device_button_description = "Seleziona un pulsante sul dispositivo per ca
 remove_profile_description = "Elimina le associazioni personalizzate di questo profilo. Quelle predefinite non verranno modificate."
 
 [pointer]
+host_hold_conflict = "Gesti, pressione lunga, anello delle azioni e azioni mantenute usano l’intera pressione. Scegli un’azione al clic in Pulsanti per usare qui quel pulsante."
+host_momentum = "Scorrimento inerziale dopo una rotazione rapida"
+host_momentum_description = "Ruota velocemente la rotellina alcune volte per continuare a scorrere. Per fermarti, ruotala di nuovo o premi un pulsante del mouse."
+host_both_buttons = "Entrambi"
+host_sensor_dpi = "DPI fisici"
+host_sensor_dpi_help = "Premi il pulsante DPI e conta i lampeggi rossi: uno per 1000, due per 1600, tre per 2400."
+host_effective_dpi = "DPI effettivi"
+host_effective_dpi_help = "OpenLogi regola il movimento del puntatore su questo computer. Il pulsante DPI imposta il sensore."
 host_scroll_speed = "Velocità di scorrimento"
 host_precision_speed = "Velocità in modalità precisione"
 host_precision_button = "Modalità precisione"

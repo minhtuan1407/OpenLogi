@@ -6,13 +6,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::HostPointerSettings;
 use super::button_map::{deserialize_button_map, deserialize_button_maps_by_app};
 use super::settings::{
     CameraControls, CameraStreamMode, GKeyOwner, GamingKeyMode, GestureOwner, LightSettings,
     Lighting, MomentumScrolling, OnboardMemory, ScrollResolution, SmartShift,
     ThumbwheelSensitivity, deserialize_gesture_owner,
 };
+use super::{HostChannelLabels, HostPointerSettings};
 use crate::binding::{
     Action, ActionRingConfig, Binding, ButtonId, GKeyProfile, GestureDirection, KeypadPage,
 };
@@ -315,6 +315,9 @@ pub struct DeviceConfig {
     /// [`AppSettings::thumbwheel_sensitivity`](crate::config::AppSettings::thumbwheel_sensitivity).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thumbwheel_sensitivity: Option<ThumbwheelSensitivity>,
+    /// Labels for this mouse's physical connection channels on this computer.
+    #[serde(default, skip_serializing_if = "HostChannelLabels::is_empty")]
+    pub host_channel_labels: HostChannelLabels,
     /// Software movement and scrolling for a supported host mouse.
     #[serde(default, skip_serializing_if = "HostPointerSettings::is_default")]
     pub host_pointer: HostPointerSettings,
@@ -514,6 +517,7 @@ impl Default for DeviceConfig {
             camera_profile: None,
             camera_stream_mode: None,
             thumbwheel_sensitivity: None,
+            host_channel_labels: HostChannelLabels::default(),
             host_pointer: HostPointerSettings::default(),
             invert_scroll: false,
             scroll_resolution: None,
@@ -677,6 +681,8 @@ struct RawDeviceConfig {
     #[serde(default)]
     thumbwheel_sensitivity: Option<ThumbwheelSensitivity>,
     #[serde(default)]
+    host_channel_labels: HostChannelLabels,
+    #[serde(default)]
     host_pointer: HostPointerSettings,
     #[serde(default)]
     invert_scroll: bool,
@@ -767,6 +773,7 @@ impl From<RawDeviceConfig> for DeviceConfig {
             camera_profile: raw.camera_profile,
             camera_stream_mode: raw.camera_stream_mode,
             thumbwheel_sensitivity: raw.thumbwheel_sensitivity,
+            host_channel_labels: raw.host_channel_labels,
             host_pointer: raw.host_pointer,
             invert_scroll: raw.invert_scroll,
             scroll_resolution: raw.scroll_resolution,

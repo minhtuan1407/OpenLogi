@@ -408,7 +408,7 @@ macro_rules! derive_action_core {
             pub fn label(&self) -> String {
                 match self {
                     $( Action::$variant => $label.into(), )*
-                    Action::SetDpiPreset(i) => format!("DPI Preset {}", i + 1),
+                    Action::SetDpiPreset(i) => format!("DPI Preset {}", u16::from(*i) + 1),
                     Action::CustomShortcut(combo) => combo.rendered_label(),
                     Action::TypeText(s) => format!("Type \"{s}\""),
                     Action::RunAppleScript(_) => "Run AppleScript".into(),
@@ -554,6 +554,12 @@ impl Action {
             Self::HoldModifier(mods) => Some(*mods),
             _ => None,
         }
+    }
+
+    /// The host input reader must forward both physical edges immediately for this action.
+    #[must_use]
+    pub fn requires_host_press_edges(&self) -> bool {
+        self.is_held() || matches!(self, Self::ShowActionsRing)
     }
 
     /// Whether the action lasts as long as its press. Only a source that

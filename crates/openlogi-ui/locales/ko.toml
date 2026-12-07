@@ -88,6 +88,12 @@ animate_desktop_switch_description = "이전 데스크톱과 다음 데스크톱
 openlogi = "OpenLogi"
 
 [device]
+host_channels = "연결 채널"
+host_channels_help = "마우스 밑면의 버튼으로 채널을 전환하세요. 채널 이름은 이 컴퓨터에 저장됩니다."
+host_channel_receiver = "2.4GHz 수신기"
+host_channel_bluetooth = "블루투스 %{number}"
+host_channel_label = "%{channel} 채널 이름"
+host_channel_label_help = "이름을 삭제하려면 입력란을 비워 두세요."
 no_devices_connected = "연결된 기기가 없습니다"
 devices = "기기"
 device_count_plural = "%{count}개 기기"
@@ -248,6 +254,14 @@ select_device_button_description = "동작을 변경할 버튼을 기기에서 �
 remove_profile_description = "이 프로필의 사용자 지정 버튼 할당을 삭제합니다. 기본 할당에는 영향을 주지 않습니다."
 
 [pointer]
+host_hold_conflict = "제스처, 길게 누르기, 액션 링 또는 누르고 있는 동안 실행되는 동작은 버튼을 누른 순간부터 뗄 때까지 사용합니다. 여기서 이 버튼을 사용하려면 ‘버튼’에서 짧게 누르기 동작을 선택하세요."
+host_momentum = "빠르게 스크롤한 후 관성 스크롤"
+host_momentum_description = "휠을 빠르게 몇 번 돌리면 스크롤이 계속됩니다. 휠을 다시 돌리거나 마우스 버튼을 누르면 멈춥니다."
+host_both_buttons = "둘 다"
+host_sensor_dpi = "마우스의 물리적 DPI 설정"
+host_sensor_dpi_help = "마우스의 DPI 버튼을 누른 후 빨간불이 깜박이는 횟수를 확인하세요. 한 번은 1000, 두 번은 1600, 세 번은 2400입니다."
+host_effective_dpi = "유효 DPI"
+host_effective_dpi_help = "OpenLogi는 이 컴퓨터에서 포인터의 이동 거리를 조절합니다. 센서 감도는 계속 마우스의 DPI 버튼으로 설정합니다."
 host_scroll_speed = "스크롤 속도"
 host_precision_speed = "정밀 모드 속도"
 host_precision_button = "정밀 모드"

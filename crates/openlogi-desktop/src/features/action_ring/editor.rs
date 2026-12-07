@@ -42,8 +42,14 @@ pub(super) fn action_library(
     shortcut_input: &Entity<InputState>,
     power_user: &PowerUserInputs,
     library_scroll: &ScrollHandle,
-    pal: Palette,
+    cx: &gpui::App,
 ) -> impl IntoElement {
+    let pal = theme::palette(cx);
+    let state = AppState::try_read(cx);
+    let host_calibrated = state
+        .and_then(AppState::current_host_pointer)
+        .map(|(_, settings)| settings.calibration.is_some());
+    let presets = state.map_or_else(Vec::new, AppState::host_preset_actions);
     let current_action = current.map(ActionRingEntry::action).cloned();
     let current_label = current_action
         .as_ref()
@@ -123,7 +129,7 @@ pub(super) fn action_library(
                     &power_user.shell_command,
                     pal,
                 ))
-                .children(action_sections(slot, current_action.as_ref(), pal)),
+                .children(action_sections(slot, current_action.as_ref(), pal, ring_catalog(host_calibrated, presets))),
             library_scroll,
             pal,
         ))
@@ -365,9 +371,10 @@ fn action_sections(
     slot: ActionRingSlot,
     current: Option<&Action>,
     pal: Palette,
+    sections: Vec<(Category, Vec<Action>)>,
 ) -> impl Iterator<Item = impl IntoElement> {
     let mut index = 0usize;
-    ring_catalog().into_iter().map(move |(category, actions)| {
+    sections.into_iter().map(move |(category, actions)| {
         v_flex()
             .child(editor_section(
                 rust_i18n::t!(category.translation_key()),
@@ -411,10 +418,19 @@ fn action_sections(
     })
 }
 
-fn ring_catalog() -> Vec<(Category, Vec<Action>)> {
+fn ring_catalog(
+    host_calibrated: Option<bool>,
+    presets: Vec<Action>,
+) -> Vec<(Category, Vec<Action>)> {
     let mut sections: Vec<(Category, Vec<Action>)> = Vec::new();
-    for action in Action::catalog() {
-        if RingAction::new(action.clone()).is_err() {
+    for action in Action::catalog().into_iter().chain(presets) {
+        if RingAction::new(action.clone()).is_err()
+            || host_calibrated.is_some_and(|calibrated| {
+                !action.is_host_mouse_action()
+                    || action.is_held()
+                    || (!calibrated && action.requires_host_dpi_calibration())
+            })
+        {
             continue;
         }
         let category = action.category();
@@ -473,7 +489,7 @@ mod tests {
                 &self.shortcut,
                 &self.power_user,
                 &self.library_scroll,
-                theme::palette(cx),
+                cx,
             ))
         }
     }
@@ -629,7 +645,21 @@ mod tests {
 
     #[test]
     fn ring_catalog_is_categorized_and_excludes_invalid_actions() {
-        let sections = ring_catalog();
+        let host: Vec<_> = ring_catalog(Some(false), vec![])
+            .into_iter()
+            .flat_map(|(_, actions)| actions)
+            .collect();
+        assert!(host.contains(&Action::Copy));
+        assert!(host.contains(&Action::TogglePrecisionMode));
+        assert!(!host.contains(&Action::CycleDpiPresets));
+        assert!(!host.contains(&Action::EasySwitchChannel1));
+        let calibrated: Vec<_> = ring_catalog(Some(true), vec![Action::SetDpiPreset(0)])
+            .into_iter()
+            .flat_map(|(_, actions)| actions)
+            .collect();
+        assert!(calibrated.contains(&Action::SetDpiPreset(0)));
+        assert!(calibrated.contains(&Action::CycleDpiPresets));
+        let sections = ring_catalog(None, vec![]);
         assert!(
             sections
                 .iter()

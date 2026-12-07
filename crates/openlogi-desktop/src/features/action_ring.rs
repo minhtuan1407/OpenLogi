@@ -50,8 +50,14 @@ pub struct ActionRingPanel {
 impl ActionRingPanel {
     /// Create the editor and repaint it after any config/device change.
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let state_obs =
-            AppState::repaint_on(cx, |event| matches!(event, StateEvent::BindingsChanged(_)));
+        let state_obs = AppState::repaint_on(cx, |event| {
+            matches!(
+                event,
+                StateEvent::BindingsChanged(_)
+                    | StateEvent::DeviceConfigChanged(_)
+                    | StateEvent::DpiChanged(_)
+            )
+        });
         Self {
             focus_handle: cx.focus_handle(),
             selected_slot: ActionRingSlot::Top,
@@ -167,7 +173,7 @@ impl Render for ActionRingPanel {
                         &shortcut_input,
                         &power_user,
                         &self.library_scroll,
-                        pal,
+                        cx,
                     )),
             )
     }

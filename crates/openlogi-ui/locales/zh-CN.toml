@@ -88,6 +88,12 @@ animate_desktop_switch_description = "「上一个桌面」和「下一个桌面
 openlogi = "OpenLogi"
 
 [device]
+host_channels = "连接通道"
+host_channels_help = "按鼠标底部的按钮切换通道。名称保存在本机。"
+host_channel_receiver = "2.4 GHz 接收器"
+host_channel_bluetooth = "蓝牙 %{number}"
+host_channel_label = "%{channel} 的名称"
+host_channel_label_help = "留空可移除名称。"
 no_devices_connected = "未连接设备"
 devices = "设备"
 device_count_plural = "%{count} 台设备"
@@ -248,6 +254,14 @@ select_device_button_description = "在设备上选择一个按键以更改其�
 remove_profile_description = "这会删除此配置文件中的自定义按键绑定，不影响默认绑定。"
 
 [pointer]
+host_hold_conflict = "手势、长按、操作环和按住执行的操作需要独占整次按键。要在此使用这个按键，请先在“按钮”中为它选择单击操作。"
+host_momentum = "快速滚动后滑行"
+host_momentum_description = "连续快速转动滚轮即可开始滑行。再次转动滚轮或按下鼠标按钮即可停止。"
+host_both_buttons = "两者"
+host_sensor_dpi = "传感器 DPI"
+host_sensor_dpi_help = "按下 DPI 按钮后观察红灯：闪一次表示 1000，两次表示 1600，三次表示 2400。"
+host_effective_dpi = "有效 DPI"
+host_effective_dpi_help = "OpenLogi 在本机调整指针移动距离。传感器仍由鼠标上的 DPI 按钮控制。"
 host_scroll_speed = "滚动速度"
 host_precision_speed = "精细模式速度"
 host_precision_button = "精细模式"

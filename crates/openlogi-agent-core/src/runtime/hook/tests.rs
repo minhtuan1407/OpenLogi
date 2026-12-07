@@ -10,6 +10,63 @@ fn token(id: u64, button: ButtonId) -> PressToken {
 }
 
 #[test]
+fn disabling_host_calibration_suspends_only_actions_that_need_it() {
+    use openlogi_core::binding::WheelHoldBinding;
+    let bindings = BTreeMap::from([
+        (ButtonId::Back, Binding::Single(Action::CycleDpiPresets)),
+        (
+            ButtonId::Forward,
+            Binding::LongPress(LongPressBinding::new(Action::DpiShift, Action::Copy)),
+        ),
+        (
+            ButtonId::MiddleClick,
+            Binding::Gesture(BTreeMap::from([
+                (GestureDirection::Click, Action::NextDpiPreset),
+                (GestureDirection::Up, Action::Paste),
+            ])),
+        ),
+    ]);
+    let off = HostMouseBindings::new(
+        "test-mouse",
+        HostPointerSettings::default(),
+        bindings.clone(),
+        None,
+    );
+    assert!(!off.bindings.contains_key(&ButtonId::Back));
+    assert_eq!(
+        off.bindings[&ButtonId::Forward],
+        Binding::LongPress(LongPressBinding::new(Action::MouseForward, Action::Copy))
+    );
+    assert_eq!(
+        off.bindings[&ButtonId::MiddleClick].click_action(),
+        Action::MiddleClick
+    );
+    let mut calibrated = HostPointerSettings::default();
+    calibrated.set_sensor_dpi(Some(
+        openlogi_core::config::HostSensorDpi::try_from(1600).unwrap(),
+    ));
+    assert_eq!(
+        HostMouseBindings::new("test-mouse", calibrated, bindings.clone(), None).bindings,
+        bindings
+    );
+    let wheel = HostMouseBindings::new(
+        "test-mouse",
+        HostPointerSettings::default(),
+        BTreeMap::from([(
+            ButtonId::Back,
+            Binding::WheelHold(WheelHoldBinding::horizontal_scroll(
+                Action::PreviousDpiPreset,
+            )),
+        )]),
+        None,
+    );
+    assert_eq!(
+        wheel.bindings[&ButtonId::Back],
+        Binding::WheelHold(WheelHoldBinding::horizontal_scroll(Action::MouseBack))
+    );
+}
+
+#[test]
 fn senderless_buttons_follow_the_platform_source_policy() {
     assert_eq!(button_source_may_remap(None), !cfg!(target_os = "macos"));
 }
@@ -82,11 +139,12 @@ fn an_identified_host_mouse_never_uses_the_selected_mouses_bindings() {
         bindings: BTreeMap::from([(ButtonId::Back, Action::Undo.into())]),
         host_mice: HashMap::from([(
             "stable:first".into(),
-            Arc::new(HostMouseBindings {
-                pointing: Arc::default(),
-                bindings: BTreeMap::from([(ButtonId::Back, held.clone().into())]),
-                pointer: None,
-            }),
+            Arc::new(HostMouseBindings::new(
+                "physical-first",
+                HostPointerSettings::default(),
+                BTreeMap::from([(ButtonId::Back, held.clone().into())]),
+                None,
+            )),
         )]),
         ..HookMaps::default()
     }));
@@ -105,7 +163,7 @@ fn an_identified_host_mouse_never_uses_the_selected_mouses_bindings() {
     assert_eq!(edge(&mapped, true), EventDisposition::Suppress);
     assert_eq!(edge(&lift, true), EventDisposition::Suppress);
     for (action, key) in [
-        (&held, None),
+        (&held, Some("physical-first")),
         (
             &Action::Undo,
             cfg!(target_os = "linux").then_some("fixture-lift"),
@@ -137,18 +195,19 @@ fn an_identified_host_mouse_never_uses_the_selected_mouses_bindings() {
 #[test]
 fn a_busy_publication_preserves_the_readers_precision_profile_and_tap_binding() {
     use openlogi_core::config::{HostPointerSettings, HostThumbButton};
-    let settings = Arc::new(HostPointerSettings {
+    let settings = HostPointerSettings {
         precision_button: Some(HostThumbButton::Back),
         ..Default::default()
-    });
+    };
     let maps = Arc::new(RwLock::new(HookMaps {
         host_mice: HashMap::from([(
             "first".into(),
-            Arc::new(HostMouseBindings {
-                pointing: Arc::clone(&settings),
-                bindings: BTreeMap::from([(ButtonId::Back, Action::Copy.into())]),
-                pointer: None,
-            }),
+            Arc::new(HostMouseBindings::new(
+                "physical-first",
+                settings,
+                BTreeMap::from([(ButtonId::Back, Action::Copy.into())]),
+                None,
+            )),
         )]),
         ..Default::default()
     }));
@@ -156,7 +215,7 @@ fn a_busy_publication_preserves_the_readers_precision_profile_and_tap_binding() 
     let start = sample().unwrap();
     let mut publishing = maps.write().unwrap();
     publishing.host_mice.clear();
-    assert!(Arc::ptr_eq(&start, &sample().unwrap()));
+    assert!(Arc::ptr_eq(&start.pointing, &sample().unwrap().pointing));
     assert!(ReaderProfile::default().sample(&maps, "unknown").is_none());
     drop(publishing);
 
@@ -190,10 +249,190 @@ fn a_busy_publication_preserves_the_readers_precision_profile_and_tap_binding() 
     assert!(owner.shutdown());
 }
 
+#[test]
+fn protoarc_ring_opens_on_down_for_its_own_device_and_only_its_release_can_choose() {
+    use super::super::{ActionRequest, ButtonEventHandler};
+    use openlogi_core::binding::WheelHoldBinding;
+    let (mut dispatcher, mut owner, events) = test_dispatcher();
+    let (send, mut ring) = tokio::sync::mpsc::unbounded_channel();
+    dispatcher.executor.requests = send;
+    let mut worker = ButtonEventHandler::new(dispatcher.executor.clone());
+    let mouse = EventDevice {
+        host_mouse: Some("ring-source".into()),
+        ..Default::default()
+    };
+    let buttons = BTreeMap::from([(
+        ButtonId::Forward,
+        Binding::WheelHold(WheelHoldBinding::horizontal_scroll(Action::ShowActionsRing)),
+    )]);
+    let hooks = Arc::new(RwLock::new(HookMaps {
+        selected_device: Some("selected-lift".into()),
+        host_mice: HashMap::from([(
+            "ring-source".into(),
+            Arc::new(HostMouseBindings::new(
+                "source-protoarc",
+                HostPointerSettings::default(),
+                buttons,
+                None,
+            )),
+        )]),
+        ..Default::default()
+    }));
+    let edge = |down| {
+        handle_button(
+            ButtonId::Forward,
+            down,
+            Some(&mouse),
+            &[],
+            &hooks,
+            &dispatcher,
+            || None,
+        )
+    };
+    let next = || events.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert_eq!(edge(true), EventDisposition::Suppress);
+    worker.handle(next());
+    let ActionRequest::ShowActionsRing {
+        device_key,
+        trigger: Some(trigger),
+    } = ring.try_recv().unwrap()
+    else {
+        panic!("held ring")
+    };
+    assert_eq!(device_key.as_deref(), Some("source-protoarc"));
+    let profiles = std::mem::take(&mut hooks.write().unwrap().host_mice);
+    assert_eq!(edge(false), EventDisposition::Suppress);
+    worker.handle(next());
+    assert_eq!(
+        ring.try_recv(),
+        Ok(ActionRequest::ActionsRingTriggerReleased { trigger })
+    );
+    hooks.write().unwrap().host_mice = profiles;
+    assert_eq!(edge(true), EventDisposition::Suppress);
+    worker.handle(next());
+    assert!(matches!(
+        ring.try_recv(),
+        Ok(ActionRequest::ShowActionsRing { .. })
+    ));
+    // A lost up followed by a native press must cancel the held Ring without selecting a slot.
+    hooks.write().unwrap().host_mice.clear();
+    assert_eq!(edge(true), EventDisposition::PassThrough);
+    worker.handle(next());
+    assert_eq!(
+        ring.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    );
+    assert_eq!(edge(false), EventDisposition::PassThrough);
+    assert!(owner.shutdown());
+}
+
+#[test]
+fn protoarc_swipes_and_taps_use_the_press_profile_and_its_physical_device() {
+    use super::super::button::ButtonRuntimeEvent;
+    let (dispatcher, mut owner, events) = test_dispatcher();
+    let source = |identity: &str| EventDevice {
+        host_mouse: Some(identity.into()),
+        ..Default::default()
+    };
+    let first = source("first-gesture");
+    let second = source("second-gesture");
+    let binding = Binding::Gesture(BTreeMap::from([
+        (GestureDirection::Right, Action::Copy),
+        (GestureDirection::Left, Action::Cut),
+        (GestureDirection::Up, Action::Redo),
+        (GestureDirection::Down, Action::Paste),
+        (GestureDirection::Click, Action::MouseBack),
+    ]));
+    let hooks = Arc::new(RwLock::new(HookMaps {
+        selected_device: Some("fixture-lift".into()),
+        gestures: BTreeMap::from([(
+            ButtonId::Back,
+            BTreeMap::from([
+                (GestureDirection::Right, Action::Undo),
+                (GestureDirection::Click, Action::Paste),
+            ]),
+        )]),
+        host_mice: HashMap::from([(
+            "first-gesture".into(),
+            Arc::new(HostMouseBindings::new(
+                "physical-first",
+                HostPointerSettings::default(),
+                BTreeMap::from([(ButtonId::Back, binding)]),
+                None,
+            )),
+        )]),
+        ..Default::default()
+    }));
+    let edge = |pressed| {
+        handle_button(
+            ButtonId::Back,
+            pressed,
+            Some(&first),
+            &[],
+            &hooks,
+            &dispatcher,
+            || None,
+        )
+    };
+    let recv = || {
+        events
+            .recv_timeout(Duration::from_secs(1))
+            .expect("button lifecycle event")
+    };
+    let profiles = hooks.read().unwrap().host_mice.clone();
+    let d = GESTURE_SWIPE_THRESHOLD + 10;
+    for ([dx, dy], expected) in [
+        ([0, 0], Action::MouseBack),
+        ([d, 0], Action::Copy),
+        ([-d, 0], Action::Cut),
+        ([0, -d], Action::Redo),
+        ([0, d], Action::Paste),
+    ] {
+        hooks.write().unwrap().host_mice.clone_from(&profiles);
+        assert_eq!(edge(true), EventDisposition::Suppress);
+        let ButtonRuntimeEvent::Started(press) = recv() else {
+            panic!("expected down")
+        };
+        assert_eq!(press.device_key(), Some("physical-first"));
+        assert_eq!(press.start_action(), None);
+        hooks.write().unwrap().host_mice.clear();
+        if [dx, dy] != [0, 0] {
+            PRESSES.with_borrow_mut(|presses| {
+                let Some(PressPhase::HeldAsGesture { hold }) = presses
+                    .phases
+                    .get_mut(&(ButtonId::Back, Some(first.clone())))
+                else {
+                    panic!("expected gesture")
+                };
+                hold.swipe.backdate_hold_for_test();
+            });
+            for wrong in [None, second.host_mouse.as_deref()] {
+                handle_moved_from(wrong, -GESTURE_SWIPE_THRESHOLD - 10, 0, &hooks, &dispatcher);
+            }
+            assert!(events.try_recv().is_err());
+            handle_moved_from(first.host_mouse.as_deref(), dx, dy, &hooks, &dispatcher);
+        }
+        assert_eq!(edge(false), EventDisposition::Suppress);
+        let ButtonRuntimeEvent::Triggered {
+            press: trigger,
+            action,
+        } = recv()
+        else {
+            panic!("expected action")
+        };
+        assert_eq!(action, expected);
+        assert_eq!(trigger.token(), press.token());
+        assert!(
+            matches!(recv(), ButtonRuntimeEvent::Ended { press: released, .. } if released.token() == press.token())
+        );
+    }
+    assert!(owner.shutdown());
+}
+
 /// A hold of `press` begun now.
 fn held(press: PressToken) -> PressPhase {
     PressPhase::HeldAsGesture {
-        hold: GestureHold::new(press, Instant::now()),
+        hold: Box::new(GestureHold::new(press, Instant::now())),
     }
 }
 
@@ -202,7 +441,9 @@ fn held(press: PressToken) -> PressPhase {
 fn held_for_swipe(press: PressToken) -> PressPhase {
     let mut hold = GestureHold::new(press, Instant::now());
     hold.swipe.backdate_hold_for_test();
-    PressPhase::HeldAsGesture { hold }
+    PressPhase::HeldAsGesture {
+        hold: Box::new(hold),
+    }
 }
 
 /// The token of a released hold and whether it was a click; `None` for any
@@ -328,7 +569,7 @@ fn an_aged_hold_yields_to_a_new_buttons_press() {
     presses.press(
         ButtonId::Back,
         PressPhase::HeldAsGesture {
-            hold: GestureHold::new(token(1, ButtonId::Back), pressed_at),
+            hold: Box::new(GestureHold::new(token(1, ButtonId::Back), pressed_at)),
         },
     );
     assert!(

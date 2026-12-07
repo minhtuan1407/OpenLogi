@@ -37,7 +37,7 @@ use openlogi_agent_core::watchers::foreground_app::ForegroundUpdate;
 use openlogi_agent_core::watchers::input_monitoring::InputMonitoring;
 use openlogi_agent_core::watchers::inventory::{InventoryEvent, InventoryRefresh};
 use openlogi_agent_core::watchers::light::LightEvent;
-use openlogi_core::config::Config;
+use openlogi_core::config::{Config, ConfigFile, HostPreset};
 use openlogi_hook::Hook;
 use tokio::sync::Mutex;
 use tracing::{debug, info, warn};
@@ -351,10 +351,10 @@ impl Armed {
                     running.apply_watcher(event, &inventory_refresh).await;
                 }
                 Some(request) = running.inputs.triggers.recv() => match request {
-                    ActionRequest::ShowActionsRing { device_key } => {
-                        running.begin_action_ring(device_key.as_deref()).await;
+                    ActionRequest::ShowActionsRing { device_key, trigger } => {
+                        running.begin_action_ring(device_key.as_deref(), trigger).await;
                     }
-                    ActionRequest::ActionsRingTriggerReleased => running.release_action_ring(),
+                    ActionRequest::ActionsRingTriggerReleased { trigger } => running.release_action_ring(trigger),
                     ActionRequest::TurnKeypadPage { device_key, turn } => {
                         running
                             .orchestrator
@@ -368,6 +368,15 @@ impl Armed {
                             .lock()
                             .await
                             .switch_host_for_action(device_key.as_deref(), slot);
+                    }
+                    ActionRequest::HostPreset { device_key, preset } => {
+                        running.select_host_preset(device_key, preset).await;
+                    }
+                    ActionRequest::HostPrecisionToggle { device_key } => {
+                        running.orchestrator.lock().await.toggle_host_precision(&device_key);
+                    }
+                    ActionRequest::HostDpiShift { device_key, held } => {
+                        running.orchestrator.lock().await.hold_host_dpi_shift(&device_key, held);
                     }
                     ActionRequest::SettingsWritten { route } => {
                         running
@@ -395,6 +404,30 @@ impl Armed {
 }
 
 impl Running {
+    /// Drive the host reader and the settings window from the same saved target.
+    /// A mapped preset can be pressed during a held shift, so keep press lifecycles live.
+    async fn select_host_preset(&self, key: String, preset: HostPreset) {
+        let result = tokio::task::spawn_blocking(move || {
+            let path = openlogi_core::paths::config_path()?;
+            openlogi_agent_core::orchestrator::host_sensitivity::save_preset(&path, &key, preset)
+        })
+        .await;
+        match result {
+            Ok(Ok(Some(saved))) => {
+                let mut orchestrator = self.orchestrator.lock().await;
+                match ConfigFile::load_or_default() {
+                    Ok((config, file)) => {
+                        saved.publish(&mut orchestrator, config, file.revision());
+                    }
+                    Err(error) => warn!(%error, "could not reload host DPI preset"),
+                }
+            }
+            Ok(Ok(None)) => {}
+            Ok(Err(error)) => warn!(%error, "could not save host DPI preset"),
+            Err(error) => warn!(%error, "host DPI preset worker stopped"),
+        }
+    }
+
     /// Retire a terminal hook worker and publish that input capture is no
     /// longer installed. The native callbacks have already been cleared, so
     /// the interval before this check remains pass-through rather than
@@ -609,7 +642,7 @@ impl Running {
         }
     }
 
-    async fn begin_action_ring(&self, device_key: Option<&str>) {
+    async fn begin_action_ring(&self, device_key: Option<&str>, trigger: Option<u64>) {
         // A second trigger press while the ring is showing closes it.
         if let Some(dismissed) = self.inputs.ring.dismiss_active() {
             self.ring_haptics.end_session(dismissed);
@@ -622,7 +655,7 @@ impl Running {
             .action_ring_session(device_key)
         {
             let haptic_route = session.haptic_route.clone();
-            let invocation = self.inputs.ring.begin(session);
+            let invocation = self.inputs.ring.begin_for_trigger(session, trigger);
             // Re-arm the firmware haptic engine before the first buzz: power
             // transitions can clear it, after which plays are accepted
             // without feedback. This still precedes every hover, because the
@@ -634,8 +667,8 @@ impl Running {
 
     /// The trigger that opened the ring was let go: a held release chooses
     /// the highlighted slot, or closes the ring over none.
-    fn release_action_ring(&self) {
-        match self.inputs.ring.release() {
+    fn release_action_ring(&self, trigger: u64) {
+        match self.inputs.ring.release_for_trigger(Some(trigger)) {
             ActionRingRelease::Kept => {}
             ActionRingRelease::Cancelled { session_id } => {
                 self.ring_haptics.end_session(session_id);

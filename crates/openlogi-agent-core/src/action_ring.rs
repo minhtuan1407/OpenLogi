@@ -101,6 +101,7 @@ pub enum ActionRingRelease {
 struct Session {
     invocation: ActionRingInvocation,
     device_key: String,
+    trigger: Option<u64>,
     haptic_route: Option<DeviceRoute>,
     actions: BTreeMap<ActionRingSlot, Action>,
     hovered: Option<ActionRingSlot>,
@@ -178,6 +179,16 @@ impl Default for ActionRingManager {
 impl ActionRingManager {
     /// Open or replace the current session and wake the overlay long-poll.
     pub fn begin(&self, spec: ActionRingSessionSpec) -> ActionRingInvocation {
+        self.begin_for_trigger(spec, None)
+    }
+
+    /// Open the ring for this physical press. A gesture or other one-shot
+    /// trigger leaves selection to the overlay.
+    pub fn begin_for_trigger(
+        &self,
+        spec: ActionRingSessionSpec,
+        trigger: Option<u64>,
+    ) -> ActionRingInvocation {
         let session_id = self.next_session.fetch_add(1, Ordering::Relaxed);
         let mut actions = BTreeMap::new();
         let mut slots = BTreeMap::new();
@@ -204,6 +215,7 @@ impl ActionRingManager {
         state.active = Some(Session {
             invocation: invocation.clone(),
             device_key: spec.device_key,
+            trigger,
             haptic_route: spec.haptic_route,
             actions,
             hovered: None,
@@ -343,9 +355,19 @@ impl ActionRingManager {
     /// with none highlighted the ring closes. Only the first release after a
     /// ring opens counts.
     pub fn release(&self) -> ActionRingRelease {
+        self.release_for_trigger(None)
+    }
+
+    /// Only the press that opened this session may select on release, even
+    /// when another device reopened the ring before the first button came up.
+    pub fn release_for_trigger(&self, trigger: Option<u64>) -> ActionRingRelease {
         let mut state = self.state();
         self.expire_and_publish(&mut state);
-        let Some(session) = state.active.as_mut().filter(|session| session.trigger_held) else {
+        let Some(session) = state
+            .active
+            .as_mut()
+            .filter(|session| session.trigger_held && session.trigger == trigger)
+        else {
             return ActionRingRelease::Kept;
         };
         session.trigger_held = false;
@@ -523,6 +545,25 @@ mod tests {
             "only the release of the press that opened the ring chooses"
         );
         assert!(manager.is_showing());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stale_physical_release_cannot_choose_another_mouses_ring() {
+        let manager = ActionRingManager::default();
+        manager.begin_for_trigger(spec(), Some(3));
+        manager.dismiss_active().unwrap();
+        let invocation = manager.begin_for_trigger(spec(), Some(7));
+        manager
+            .hover(invocation.session_id, ActionRingSlot::Right)
+            .unwrap();
+        tokio::time::advance(HOLD_TO_CHOOSE).await;
+        assert!(matches!(
+            manager.release_for_trigger(Some(3)),
+            ActionRingRelease::Kept
+        ));
+        assert!(
+            matches!(manager.release_for_trigger(Some(7)), ActionRingRelease::Activated { session_id, .. } if session_id == invocation.session_id)
+        );
     }
 
     #[tokio::test(start_paused = true)]

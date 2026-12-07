@@ -76,8 +76,7 @@ pub(crate) struct HookInner(supervisor::Running);
 /// pass-through events through a `uinput` device.
 pub(crate) struct Backend;
 
-type PointingLookup =
-    dyn Fn(&str) -> Option<Arc<openlogi_core::config::HostPointerSettings>> + Send + Sync;
+type PointingLookup = dyn Fn(&str) -> Option<crate::HostMouseProfile> + Send + Sync;
 
 struct Callbacks {
     event: Box<dyn Fn(HookEvent) -> EventDisposition + Send + Sync>,
@@ -86,10 +85,7 @@ struct Callbacks {
 
 pub(super) fn start_with_host_pointer(
     cb: impl Fn(HookEvent) -> EventDisposition + Send + Sync + 'static,
-    pointing: impl Fn(&str) -> Option<Arc<openlogi_core::config::HostPointerSettings>>
-    + Send
-    + Sync
-    + 'static,
+    pointing: impl Fn(&str) -> Option<crate::HostMouseProfile> + Send + Sync + 'static,
 ) -> Result<HookInner, HookError> {
     supervisor::start(Arc::new(Callbacks {
         event: Box::new(cb),
@@ -585,17 +581,27 @@ fn device_thread(
         return;
     }
 
+    let cb = &*callbacks.event;
+    let device_fd = device.as_raw_fd();
+    let stop_fd = stop_rx.as_raw_fd();
+    if source.host_mouse.is_some() {
+        if let Err(error) = host_mouse::run(
+            &device,
+            &source,
+            &mut virtual_device,
+            &callbacks,
+            &stop,
+            stop_fd,
+            &path,
+        ) {
+            error!("host mouse read error on {}: {error}", path.display());
+        }
+        cb(HookEvent::MouseReaderStopped);
+        return;
+    }
     let hires_scroll = device
         .supported_relative_axes()
         .is_some_and(has_hi_res_wheel);
-
-    let cb = &*callbacks.event;
-    let mut host_reader = source
-        .host_mouse
-        .as_ref()
-        .map(|_| host_mouse::Reader::new(hires_scroll));
-    let device_fd = device.as_raw_fd();
-    let stop_fd = stop_rx.as_raw_fd();
     // Events that will be re-injected at the next SYN_REPORT.
     let mut pending: Vec<evdev::InputEvent> = Vec::new();
     // libinput skips its wheel debouncing on the uinput pass-through device,
@@ -637,17 +643,6 @@ fn device_thread(
         let (read_at, wall_at) = (Instant::now(), SystemTime::now());
 
         for event in events {
-            if let Some(reader) = &mut host_reader {
-                if reader
-                    .event(event, &source, &callbacks, |output| {
-                        emit_report(&mut virtual_device, output, &path)
-                    })
-                    .is_break()
-                {
-                    break 'read;
-                }
-                continue;
-            }
             if let EventSummary::Synchronization(..) = event.destructure() {
                 let now = report_time(read_at, wall_at, event.timestamp());
                 deliver_buttons(buttons.end_report(now), &source, cb, &mut pending);

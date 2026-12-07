@@ -11,6 +11,7 @@
 //! selected mouse's own, says whether it has any, and offers to go back to
 //! the default. There, turning the glide on offers to turn on the mouse's
 //! Smooth wheel too, and the card says so when it is off.
+//! The host-managed ProtoArc uses its own opt-in software glide and settings.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -25,7 +26,7 @@ use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _, h_fle
 use openlogi_core::config::MomentumScrolling;
 
 use super::glide_shape::glide_shape_picker;
-use crate::state::{AppState, StateEvent};
+use crate::state::{AppState, DeviceKey, StateEvent};
 use crate::ui::commit_slider::{CommitSlider, SliderRange};
 use crate::ui::components::{Toggle, toggle_row};
 use crate::ui::slider_row::SliderRow;
@@ -119,12 +120,14 @@ impl MomentumSetting {
 }
 
 /// Which momentum settings a [`MomentumPanel`] edits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MomentumScope {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MomentumScope {
     /// The app-wide default, in Settings → General.
     General,
     /// The selected mouse's own, on its Pointer tab.
     SelectedDevice,
+    /// An explicitly opted-in physical evdev mouse. Its controls retain their owner.
+    Host(DeviceKey),
 }
 
 /// One setting and its slider.
@@ -144,7 +147,7 @@ impl Setting {
             SliderRange::new(0_u8, LAST_STOP),
             nearest_stop(stops, setting.get(&MomentumScrolling::default())),
             cx,
-            move |_, index, cx| commit(cx, scope, |m| setting.set(m, stop_value(stops, index))),
+            move |_, index, cx| commit(cx, &scope, |m| setting.set(m, stop_value(stops, index))),
         );
         Self { setting, slider }
     }
@@ -193,10 +196,11 @@ pub struct MomentumPanel {
 /// Commit `scope`'s momentum settings with `change` applied.
 pub(super) fn commit(
     cx: &mut App,
-    scope: MomentumScope,
+    scope: &MomentumScope,
     change: impl FnOnce(&mut MomentumScrolling),
 ) {
     AppState::apply(cx, |state| match scope {
+        MomentumScope::Host(key) => state.commit_host_momentum(key, change),
         MomentumScope::General => {
             let mut momentum = state.app_settings().momentum_scrolling;
             change(&mut momentum);
@@ -228,10 +232,11 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    fn read(state: &AppState, scope: MomentumScope) -> Self {
+    fn read(state: &AppState, scope: &MomentumScope) -> Self {
         let general = state.app_settings().momentum_scrolling;
         Self {
             momentum: match scope {
+                MomentumScope::Host(key) => state.host_momentum(key).unwrap_or_default(),
                 MomentumScope::General => general,
                 MomentumScope::SelectedDevice => state.current_momentum_scrolling(),
             },
@@ -245,7 +250,7 @@ impl Snapshot {
 }
 
 impl MomentumPanel {
-    pub fn new(scope: MomentumScope, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(scope: MomentumScope, cx: &mut Context<Self>) -> Self {
         let state_obs = AppState::repaint_on(cx, |event| {
             matches!(
                 event,
@@ -253,11 +258,11 @@ impl MomentumPanel {
             )
         });
         Self {
+            pixels_per_notch: Setting::new(MomentumSetting::PixelsPerNotch, scope.clone(), cx),
+            max_glide_speed: Setting::new(MomentumSetting::MaxGlideSpeed, scope.clone(), cx),
+            glide_length: Setting::new(MomentumSetting::GlideLength, scope.clone(), cx),
+            repeat_boost: Setting::new(MomentumSetting::RepeatBoost, scope.clone(), cx),
             scope,
-            pixels_per_notch: Setting::new(MomentumSetting::PixelsPerNotch, scope, cx),
-            max_glide_speed: Setting::new(MomentumSetting::MaxGlideSpeed, scope, cx),
-            glide_length: Setting::new(MomentumSetting::GlideLength, scope, cx),
-            repeat_boost: Setting::new(MomentumSetting::RepeatBoost, scope, cx),
             _state_obs: state_obs,
         }
     }
@@ -291,7 +296,7 @@ impl MomentumPanel {
             ))
             .child(group_heading(tr!("pointer.momentum_section_glide"), pal))
             .child(glide_shape_picker(
-                self.scope,
+                &self.scope,
                 momentum.glide_shape,
                 &shown.params(),
                 pal,
@@ -320,7 +325,7 @@ impl MomentumPanel {
             .child(
                 h_flex()
                     .justify_end()
-                    .child(reset_button(self.scope, momentum)),
+                    .child(reset_button(self.scope.clone(), momentum)),
             )
     }
 }
@@ -338,13 +343,15 @@ fn group_heading(label: SharedString, pal: Palette) -> impl IntoElement {
 impl Render for MomentumPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = theme::palette(cx);
-        let scope = self.scope;
+        let scope = self.scope.clone();
         let shown = AppState::try_read(cx)
-            .map_or_else(Snapshot::default, |state| Snapshot::read(state, scope));
+            .map_or_else(Snapshot::default, |state| Snapshot::read(state, &scope));
+        let host = matches!(scope, MomentumScope::Host(_));
         let momentum = shown.momentum;
         // On a mouse's tab the glide needs its Smooth wheel: turning it on
         // asks to turn that on too, where this link can.
         let on_device = scope == MomentumScope::SelectedDevice;
+        let scope_info = scope_line(&scope, shown, pal);
         let offer_smooth_wheel = on_device && !shown.smooth_wheel && shown.can_smooth;
         let settings = momentum
             .enabled
@@ -355,19 +362,27 @@ impl Render for MomentumPanel {
             .child(toggle_row(
                 "momentum-scrolling-row",
                 pal,
-                tr!("pointer.momentum"),
-                tr!("pointer.momentum_description"),
+                if host {
+                    tr!("pointer.host_momentum")
+                } else {
+                    tr!("pointer.momentum")
+                },
+                if host {
+                    tr!("pointer.host_momentum_description")
+                } else {
+                    tr!("pointer.momentum_description")
+                },
                 Toggle::new("momentum-scrolling-toggle")
                     .selected(momentum.enabled)
                     .on_change(move |enabled, window, cx| {
                         if *enabled && offer_smooth_wheel {
                             confirm_turning_on_with_smooth_wheel(window, cx);
                         } else {
-                            commit(cx, scope, |m| m.enabled = *enabled);
+                            commit(cx, &scope, |m| m.enabled = *enabled);
                         }
                     }),
             ))
-            .child(scope_line(scope, shown, pal))
+            .children(scope_info)
             .when(
                 on_device && momentum.enabled && !shown.smooth_wheel,
                 |this| {
@@ -386,9 +401,10 @@ impl Render for MomentumPanel {
 /// Where the panel's settings come from. On a mouse's tab: whether the mouse
 /// has its own, with a button back to Settings → General's, or follows
 /// them. In Settings → General: how many mice have their own.
-fn scope_line(scope: MomentumScope, shown: Snapshot, pal: Palette) -> impl IntoElement {
+fn scope_line(scope: &MomentumScope, shown: Snapshot, pal: Palette) -> Option<gpui::Div> {
     let caption = |text: SharedString| div().text_caption().text_color(pal.text_muted).child(text);
-    match scope {
+    Some(match scope {
+        MomentumScope::Host(_) => return None,
         MomentumScope::SelectedDevice if shown.has_override => {
             let custom = if shown.general.enabled {
                 tr!("pointer.momentum_custom_general_on")
@@ -419,7 +435,7 @@ fn scope_line(scope: MomentumScope, shown: Snapshot, pal: Palette) -> impl IntoE
         MomentumScope::General => h_flex().child(caption(
             tr!("pointer.momentum_override_count", count => shown.override_count),
         )),
-    }
+    })
 }
 
 /// Turning the glide on while this mouse's Smooth wheel is off: ask to turn
@@ -474,7 +490,7 @@ fn reset_button(scope: MomentumScope, momentum: MomentumScrolling) -> impl IntoE
         .small()
         .label(tr!("pointer.momentum_reset"))
         .disabled(momentum == defaults)
-        .on_click(move |_, _, cx| commit(cx, scope, |m| *m = defaults))
+        .on_click(move |_, _, cx| commit(cx, &scope, |m| *m = defaults))
 }
 
 /// A setting's label, live value and what it does, then its slider over the
@@ -532,6 +548,72 @@ mod tests {
 
     /// The middle stop, where every default sits.
     const MIDDLE_STOP: u8 = LAST_STOP / 2;
+
+    #[gpui::test]
+    fn host_momentum_requires_its_own_toggle_and_ignores_a_stale_editor(cx: &mut TestAppContext) {
+        use crate::state::{DeviceRecord, tests::protoarc_mouse};
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let resolver = AssetResolver::new();
+            let (commands, _receiver) = tokio::sync::mpsc::unbounded_channel();
+            let mut config = Config::ephemeral();
+            config.app_settings.momentum_scrolling.enabled = true;
+            let state = cx.new(|_| AppState::new(Sources::in_memory(config, &resolver, commands)));
+            AppState::set_global(state, cx);
+            AppState::apply(cx, |state| {
+                state.refresh_inventories(
+                    &[direct_inventory([1, 2, 3, 4])],
+                    &[protoarc_mouse()],
+                    &resolver,
+                    &[],
+                )
+            });
+            let state = AppState::try_read(cx).unwrap();
+            let index = state
+                .devices()
+                .iter()
+                .position(DeviceRecord::is_host_mouse)
+                .unwrap();
+            let other = state
+                .devices()
+                .iter()
+                .position(|device| !device.is_host_mouse())
+                .unwrap();
+            let key = state.devices()[index].device_key();
+            AppState::apply(cx, |state| state.select_device(index));
+            let scope = MomentumScope::Host(key.clone());
+            assert!(
+                !Snapshot::read(AppState::try_read(cx).unwrap(), &scope)
+                    .momentum
+                    .enabled
+            );
+            commit(cx, &scope, |momentum| momentum.enabled = true);
+            assert!(
+                AppState::try_read(cx)
+                    .unwrap()
+                    .host_momentum(&key)
+                    .unwrap()
+                    .enabled
+            );
+            AppState::apply(cx, |state| state.select_device(other));
+            commit(cx, &scope, |momentum| momentum.glide_ms = 1200);
+            AppState::apply(cx, |state| state.select_device(index));
+            assert_eq!(
+                AppState::try_read(cx)
+                    .unwrap()
+                    .host_momentum(&key)
+                    .unwrap()
+                    .glide_ms,
+                MomentumScrolling::default().glide_ms
+            );
+            commit(cx, &scope, |momentum| momentum.enabled = false);
+            assert!(
+                !AppState::try_read(cx)
+                    .unwrap()
+                    .has_device_momentum_scrolling(key.as_str())
+            );
+        });
+    }
 
     #[test]
     fn every_default_is_the_middle_stop() {
@@ -596,7 +678,7 @@ mod tests {
         let (_panel, cx) =
             cx.add_window_view(|_, cx| MomentumPanel::new(MomentumScope::SelectedDevice, cx));
 
-        cx.update(|_, cx| commit(cx, MomentumScope::SelectedDevice, |m| m.glide_ms = 1200));
+        cx.update(|_, cx| commit(cx, &MomentumScope::SelectedDevice, |m| m.glide_ms = 1200));
         // The card now says the mouse has its own settings, with a way back.
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.update(|_, cx| {
@@ -609,7 +691,7 @@ mod tests {
             );
         });
 
-        cx.update(|_, cx| commit(cx, MomentumScope::General, |m| m.glide_ms = 150));
+        cx.update(|_, cx| commit(cx, &MomentumScope::General, |m| m.glide_ms = 150));
         cx.update(|_, cx| {
             let state = AppState::try_read(cx).expect("state is installed");
             assert_eq!(state.app_settings().momentum_scrolling.glide_ms, 150);

@@ -1165,7 +1165,12 @@ fn protoarc_offers_its_three_buttons_and_host_pointer_controls_online_and_offlin
         mouse.presence = Presence::Listed(link);
         assert_eq!(
             DetailTab::tabs_for(&mouse),
-            [DetailTab::Buttons, DetailTab::Pointer, DetailTab::Device]
+            [
+                DetailTab::Buttons,
+                DetailTab::ActionsRing,
+                DetailTab::Pointer,
+                DetailTab::Device
+            ]
         );
         assert_eq!(
             mouse

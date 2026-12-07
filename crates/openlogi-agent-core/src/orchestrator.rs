@@ -66,6 +66,7 @@ use crate::watchers::light::{WatchedLight, WatchedLights};
 use crate::{DpiCycleState, DpiCycles, PointerSpeeds};
 
 mod devices;
+pub mod host_sensitivity;
 mod lights;
 mod settings;
 
@@ -748,6 +749,10 @@ pub struct Orchestrator {
     /// keypad on page 1. Read through [`Self::keypad_page`], which clamps a
     /// page the config has since removed.
     keypad_pages: BTreeMap<String, KeypadPage>,
+    /// Host mouse keys with a live, momentary low-DPI hold.
+    host_dpi_shifts: HashSet<String>,
+    /// Host mouse keys currently using their precision multiplier without a held button.
+    host_precision_latches: HashSet<String>,
     /// Whether the OS mouse hook is currently installed. Back/Forward gesture
     /// motion comes from HID++, but diversion is published only while the
     /// broader mouse-remapping path is available so losing the hook leaves the
@@ -967,6 +972,8 @@ impl Orchestrator {
             kept_os_layouts: Arc::default(),
             follower_cookies: Arc::default(),
             keypad_pages: BTreeMap::new(),
+            host_dpi_shifts: HashSet::new(),
+            host_precision_latches: HashSet::new(),
             os_mouse_hook_available: false,
             #[cfg(test)]
             published_scroll_inversion: std::sync::atomic::AtomicBool::new(false),
@@ -1144,31 +1151,20 @@ impl Orchestrator {
             if !device.online || !self.config.device_enabled(key) {
                 continue;
             }
-            let mut bindings = self.config.effective_bindings(key, app);
-            bindings.retain(|button, binding| {
-                button.is_os_hook_button()
-                    && match binding {
-                        Binding::Single(action) => action.is_host_mouse_action(),
-                        Binding::LongPress(press) => {
-                            press.short().is_host_mouse_action()
-                                && press.long().is_host_mouse_action()
-                        }
-                        Binding::Gesture(_) | Binding::WheelHold(_) => false,
-                    }
-            });
-            maps.host_mice.insert(
-                identity.to_owned(),
-                Arc::new(HostMouseBindings {
-                    pointing: Arc::new(
-                        self.config
-                            .devices
-                            .get(key)
-                            .map_or_else(Default::default, |config| config.host_pointer),
-                    ),
-                    bindings,
-                    pointer: self.pointer_selection(Some(key), app, target),
-                }),
+            let mut host = HostMouseBindings::new(
+                key,
+                self.effective_host_pointer(key),
+                self.config.effective_bindings(key, app),
+                self.pointer_selection(Some(key), app, target),
             );
+            host.precision_latched = self.host_precision_latches.contains(key);
+            host.momentum = self
+                .config
+                .devices
+                .get(key)
+                .and_then(|device| device.momentum_scrolling)
+                .and_then(|setting| setting.resolve());
+            maps.host_mice.insert(identity.to_owned(), Arc::new(host));
         }
         match self.shared.hook_maps.write() {
             Ok(mut current) => {
@@ -1528,11 +1524,16 @@ impl Orchestrator {
             return;
         };
         let mut by_key = std::collections::HashMap::new();
+        guard.host_keys.clear();
         for dev in self
             .devices
             .iter()
             .filter(|dev| dev.online && self.config.device_enabled(&dev.config_key))
         {
+            if dev.host_mouse_identity().is_some() {
+                guard.host_keys.insert(dev.config_key.clone());
+                continue;
+            }
             let Some(route) = dev.route.clone() else {
                 continue;
             };
@@ -1835,6 +1836,13 @@ impl Orchestrator {
                     || a.capabilities != b.capabilities
                     || a.light_capabilities != b.light_capabilities
             });
+        let online_host = |key: &String| {
+            devices.iter().any(|device| {
+                device.online && &device.config_key == key && device.host_mouse_identity().is_some()
+            })
+        };
+        self.host_dpi_shifts.retain(online_host);
+        self.host_precision_latches.retain(online_host);
         if !changed {
             // Same set, routes, and runtime selection — but keep the fresh
             // `online` flags, or a device that woke this tick would read as a
@@ -2295,7 +2303,20 @@ impl Orchestrator {
         if !ring.enabled {
             return None;
         }
-        let layout = ring.effective_layout(&self.config.apps, self.current_app.as_deref());
+        let mut layout = ring.effective_layout(&self.config.apps, self.current_app.as_deref());
+        if device.host_mouse_identity().is_some() {
+            let calibrated = self
+                .config
+                .devices
+                .get(key)
+                .is_some_and(|device| device.host_pointer.calibration.is_some());
+            layout.slots.retain(|_, entry| {
+                let action = entry.action();
+                action.is_host_mouse_action()
+                    && !action.is_held()
+                    && (calibrated || !action.requires_host_dpi_calibration())
+            });
+        }
         if layout.slots.is_empty() {
             return None;
         }
@@ -2514,6 +2535,23 @@ impl Orchestrator {
             .collect();
         self.manual_light_overrides
             .retain(|key, _| retained_overrides.contains(key));
+        self.host_precision_latches.retain(|key| {
+            self.config.device_enabled(key)
+                && self
+                    .config
+                    .devices
+                    .get(key)
+                    .map(|device| device.host_pointer)
+                    == previous.devices.get(key).map(|device| device.host_pointer)
+        });
+        self.host_dpi_shifts.retain(|key| {
+            self.config.device_enabled(key)
+                && self
+                    .config
+                    .devices
+                    .get(key)
+                    .is_some_and(|device| device.host_pointer.calibration.is_some())
+        });
         self.current = pick_current(&self.devices, self.config.selected_device());
         self.rebuild();
         self.apply_native_wheel_modes();

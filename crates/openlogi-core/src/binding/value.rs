@@ -134,6 +134,18 @@ pub enum Binding {
 }
 
 impl Binding {
+    /// A host-side precision or wheel hold may defer only an ordinary tap.
+    /// Compound bindings, the ring and held outputs need the physical edges.
+    #[must_use]
+    pub fn allows_host_pointer_hold(&self) -> bool {
+        let click = match self {
+            Self::Single(action) => action,
+            Self::WheelHold(wheel) => wheel.click(),
+            Self::Gesture(_) | Self::LongPress(_) => return false,
+        };
+        click.is_host_mouse_action() && !click.requires_host_press_edges()
+    }
+
     /// The plain-click action for this binding: the [`Single`](Binding::Single)
     /// action, the [`Gesture`](Binding::Gesture) map's
     /// [`Click`](GestureDirection::Click) entry, a

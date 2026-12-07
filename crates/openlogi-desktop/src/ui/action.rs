@@ -11,7 +11,7 @@ use openlogi_core::binding::Action;
 pub(crate) fn localized_action_label(action: &Action) -> SharedString {
     match action {
         Action::SetDpiPreset(index) => {
-            tr!("pointer.dpi_preset", index => (index + 1).to_string())
+            tr!("pointer.dpi_preset", index => (u16::from(*index) + 1).to_string())
         }
         Action::CustomShortcut(combo) => combo.rendered_label().into(),
         Action::HoldShortcut(combo) => {

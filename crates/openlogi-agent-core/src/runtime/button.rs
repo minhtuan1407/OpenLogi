@@ -166,8 +166,13 @@ pub(crate) struct PressToken {
     hook_device_key: Option<Arc<str>>,
 }
 
-#[cfg(test)]
 impl PressToken {
+    /// Unique within this runtime, including across physical mouse readers.
+    pub(crate) fn sequence(&self) -> u64 {
+        self.id.0
+    }
+
+    #[cfg(test)]
     pub(crate) fn hook_for_test(id: u64, button: ButtonId) -> Self {
         Self {
             id: PressId(id),

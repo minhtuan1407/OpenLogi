@@ -58,6 +58,10 @@ v11 adds the `[flow]` section. Older readers reject a v11 header before
 parsing its fields. A v10 file without the section loads with Flow disabled.
 v12 adds the optional per-device `host_pointer` table. A v11 file starts with
 native pointer and scroll speeds and both thumb-button holds off.
+v13 adds optional host DPI calibration and local channel labels. An existing
+ProtoArc horizontal hold migrates from `host_pointer.horizontal_button` into
+its Back or Forward binding, preserving the assigned click. An existing
+gesture or independent long press keeps its assignment.
 
 ## Shape
 
@@ -168,14 +172,29 @@ A camera without a USB serial has no unique port-stable identity. Its
 remain distinguishable; moving it to another USB port may require naming it
 again.
 
-In the Linux Bluetooth ProtoArc EM11 NL's `host_pointer` table, `pointer_speed`
-and `scroll_speed` each accept 25–300 percent (default 100).
-`reverse_scroll` is a boolean (default false). Set `precision_button` or
-`horizontal_button` to `"back"` or `"forward"`. Omit the field to turn that hold
-off. `precision_speed` accepts 10–90 percent of normal pointer speed (default
-50). The **Pointer** tab edits this table. A selected hold takes precedence over
-a long-press or held-modifier binding on the same button. An unused tap still
-delivers its short action.
+For a Linux Bluetooth ProtoArc EM11 NL, the `host_pointer` table stores its
+`pointer_speed` and `scroll_speed` as percentages from 25 to 300 (default 100).
+`reverse_scroll` defaults to false. Set `precision_button` to `"back"` or
+`"forward"` for a precision hold, or omit it to leave the hold off.
+`precision_speed` accepts 10 to 90 percent of normal speed (default 50).
+The **Buttons** and **Pointer** tabs both edit the same horizontal wheel bindings.
+Either thumb button can hold the wheel and a tap keeps its usual click.
+A button assigned to gestures, a long press, or an action that needs its
+press and release can use those edges even when it is also the precision button.
+
+To use software DPI, select the current physical sensor setting in **Pointer**.
+The **Physical DPI setting** and **Effective DPI** controls save
+`host_pointer.calibration.sensor_dpi` (1000, 1600, or 2400) and
+`host_pointer.calibration.effective_dpi` (400–4000 in steps of 100).
+Without calibration, the mouse uses normal percentage-based pointer speed.
+Presets use the device's existing `dpi_presets` list.
+For momentum scrolling, the per-device `momentum_scrolling` controls glide
+distance, shape, maximum speed, duration, and repeat boost. On a host mouse,
+gliding is off by default. A quick burst of wheel turns can start a glide
+when enabled. One detent remains one detent at the default scroll speed.
+The optional `host_channel_labels` table holds local names for
+`receiver`, `bluetooth_1`, and `bluetooth_2`. The physical channel button
+controls pairing and selection.
 
 Common device fields are:
 
@@ -199,9 +218,9 @@ Common device fields are:
   `0x2121`; a smooth wheel turned on over another connection can still be turned
   off there. Absent or `false` leaves the wheel native
 - `momentum_scrolling`: this mouse's own momentum scrolling, the same keys as
-  `[app_settings.momentum_scrolling]`. Absent, the mouse follows the app-wide
-  table. The desktop's Pointer tab writes it, and removes it when the mouse is
-  set back to the Settings › General value
+  `[app_settings.momentum_scrolling]`. A HID++ mouse follows the app-wide table when its override is absent.
+  For a ProtoArc, gliding starts off. The desktop's Pointer tab edits the
+  per-device override.
 - `bindings`: a button maps to one action, an independent short/long action
   pair, or a gesture-direction map.
   `Thumbwheel` is the thumb wheel's capacitive tap, bindable from the wheel's

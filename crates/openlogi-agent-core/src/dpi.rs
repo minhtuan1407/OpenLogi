@@ -1,6 +1,6 @@
 //! DPI-cycle state shared with background action dispatch.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use openlogi_hid::{DeviceRoute, Dpi, DpiCapabilities};
@@ -14,11 +14,19 @@ use openlogi_hid::{DeviceRoute, Dpi, DpiCapabilities};
 pub struct DpiCycles {
     /// Config key of the GUI-selected device (the OS hook's dispatch target).
     pub selected: Option<String>,
-    /// One cycle state per online device, keyed by config key.
+    /// Host-managed mice whose preset buttons must never fall through to HID++.
+    pub(crate) host_keys: HashSet<String>,
+    /// One hardware cycle state per online device, keyed by config key.
     pub by_key: HashMap<String, DpiCycleState>,
 }
 
 impl DpiCycles {
+    /// Resolve a physical press to a host-managed mouse, even if another mouse is selected.
+    pub(crate) fn host_key(&self, key: Option<&str>) -> Option<&str> {
+        let key = key.or(self.selected.as_deref())?;
+        self.host_keys.get(key).map(String::as_str)
+    }
+
     /// The state for `key`, falling back to the selected device when `key` is
     /// `None` (the OS hook path).
     pub fn state_for(&mut self, key: Option<&str>) -> Option<&mut DpiCycleState> {

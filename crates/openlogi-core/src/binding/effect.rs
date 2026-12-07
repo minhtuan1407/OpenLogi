@@ -224,10 +224,34 @@ impl Action {
     #[must_use]
     pub fn is_host_mouse_action(&self) -> bool {
         match self.effect() {
-            Effect::AgentSide => matches!(self, Self::OpenApplication(_) | Self::HoldModifier(_)),
+            Effect::AgentSide => matches!(
+                self,
+                Self::OpenApplication(_)
+                    | Self::HoldModifier(_)
+                    | Self::ShowActionsRing
+                    | Self::TogglePrecisionMode
+                    | Self::DpiShift
+                    | Self::CycleDpiPresets
+                    | Self::NextDpiPreset
+                    | Self::PreviousDpiPreset
+                    | Self::SetDpiPreset(_)
+            ),
             Effect::Script(Script::AppleScript(_)) => false,
             _ => true,
         }
+    }
+
+    /// Whether a host-managed mouse needs a declared physical sensor level to run this action.
+    #[must_use]
+    pub const fn requires_host_dpi_calibration(&self) -> bool {
+        matches!(
+            self,
+            Self::DpiShift
+                | Self::CycleDpiPresets
+                | Self::NextDpiPreset
+                | Self::PreviousDpiPreset
+                | Self::SetDpiPreset(_)
+        )
     }
 
     /// Classify this action into the platform-neutral [`Effect`] IR that

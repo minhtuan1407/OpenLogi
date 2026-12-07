@@ -7,21 +7,22 @@
 
 ## ProtoArc EM11 NL on this fork
 
-Pair the mouse in the desktop's Bluetooth settings. In OpenLogi, select **ProtoArc
-EM11 NL → Buttons** to assign **Middle Click**, **Back**, or **Forward**. Each mouse
-keeps its own assignments, so a Logitech Lift can stay paired alongside it.
-Open **Pointer** to adjust pointer and scroll speed from 25% to 300%, or to
-reverse the scroll direction. At 100%, movement and scrolling use their normal
-speed. You can assign **Back** or **Forward** to either hold action:
+Pair the mouse in the desktop’s Bluetooth settings, then open **ProtoArc EM11 NL** in OpenLogi.
+The driver handles the Bluetooth connection (`25a7:faa0`). Each mouse has its own settings.
 
-- **Precision mode** slows movement to 10–90% of your chosen pointer speed.
-- **Horizontal scroll** turns the wheel sideways while you hold the button.
+| Open this tab | What you can change |
+| --- | --- |
+| **Buttons** | Assign Middle Click, Back, or Forward. Use **Use gestures** to give a button separate click and directional actions. An application profile can override its normal action. |
+| **Actions Ring** | Configure eight shortcuts, the ring size and application layouts. To open it from the mouse, assign **Actions Ring** to a button under **Buttons**. |
+| **Pointer** | Set pointer speed, wheel speed and direction. For precision, choose a thumb button and its reduced speed. Horizontal scrolling can use Back, Forward, or both. Both types of hold start off. Enable **Glide after a quick scroll** for optional momentum. |
+| **Device** | Name the mouse and optionally label its receiver and two Bluetooth channels on this computer. Switch channels with the button under the mouse. |
 
-A tap still runs the button's usual assignment. Both hold actions start off.
-If you also use a long-press binding, choose the other thumb for the Pointer hold.
-OpenLogi saves these settings per mouse and reapplies them after reconnecting.
-The physical DPI switch still sets the sensor sensitivity. This driver supports
-the Bluetooth connection (`25a7:faa0`).
+For a software DPI target or presets, set **Physical DPI setting** to match the mouse.
+Press the DPI button and count the red flashes. One means 1000 DPI, two mean 1600, and three mean 2400.
+With calibration on, **Effective DPI** sets movement on this computer from 400 to 4000 in steps of 100.
+With calibration off, the ordinary pointer speed slider is available. To keep a native click on a button, leave its default assignment.
+For automatic profile switching in native GNOME Wayland applications, install the
+[OpenLogi GNOME extension](../crates/openlogi-hook/gnome-shell-extension/README.md).
 
 Build the agent and desktop from the same checkout of this fork. The Linux
 [build instructions](DEVELOPMENT.md#toolchain) list the dependencies.

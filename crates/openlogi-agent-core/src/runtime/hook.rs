@@ -15,10 +15,11 @@ use std::time::{Duration, Instant};
 use openlogi_core::binding::{
     Action, Binding, ButtonId, GestureDirection, SwipeAccumulator, default_binding,
 };
-use openlogi_core::config::KeyTrigger;
+use openlogi_core::config::{HostPointerSettings, KeyTrigger, MomentumParams};
 use openlogi_hid::DeviceRoute;
 use openlogi_hook::{
-    EventDevice, EventDisposition, Hook, HookEvent, KeyEvent, MouseEvent, source_is_remappable,
+    EventDevice, EventDisposition, Hook, HookEvent, HostMouseButtons, HostMouseProfile, KeyEvent,
+    MouseEvent, source_is_remappable,
 };
 use tracing::{debug, info, warn};
 
@@ -36,9 +37,13 @@ pub(crate) use diverted::DivertedButtons;
 /// capture or G-Shift layer.
 #[derive(Default, PartialEq)]
 pub(crate) struct HostMouseBindings {
-    pub(crate) pointing: Arc<openlogi_core::config::HostPointerSettings>,
+    pub(crate) momentum: Option<MomentumParams>,
+    pub(crate) pointing: Arc<HostPointerSettings>,
     pub(crate) bindings: BTreeMap<ButtonId, Binding>,
     pub(crate) pointer: Option<PointerSelection>,
+    device_key: Arc<str>,
+    buttons: HostMouseButtons,
+    pub(crate) precision_latched: bool,
 }
 
 /// The button maps and HID++ capture observations the OS-hook callback reads,
@@ -84,10 +89,82 @@ struct HookButton {
 }
 
 impl HostMouseBindings {
+    pub(crate) fn new(
+        key: &str,
+        pointing: HostPointerSettings,
+        mut bindings: BTreeMap<ButtonId, Binding>,
+        pointer: Option<PointerSelection>,
+    ) -> Self {
+        let available = |action: &Action| {
+            action.is_host_mouse_action()
+                && (pointing.calibration.is_some() || !action.requires_host_dpi_calibration())
+        };
+        bindings.retain(|button, binding| {
+            if !button.is_os_hook_button() {
+                return false;
+            }
+            match binding {
+                Binding::Single(action) => available(action),
+                Binding::LongPress(press) => {
+                    if !available(press.long()) {
+                        if !available(press.short()) {
+                            return false;
+                        }
+                        *binding = Binding::Single(press.short().clone());
+                    } else if !available(press.short()) {
+                        *binding =
+                            Binding::LongPress(openlogi_core::binding::LongPressBinding::new(
+                                default_binding(*button),
+                                press.long().clone(),
+                            ));
+                    }
+                    true
+                }
+                Binding::Gesture(directions) => {
+                    let restore_click = directions
+                        .get(&GestureDirection::Click)
+                        .is_some_and(|action| !available(action));
+                    directions.retain(|_, action| available(action));
+                    if restore_click && !directions.is_empty() {
+                        directions.insert(GestureDirection::Click, default_binding(*button));
+                    }
+                    !directions.is_empty()
+                }
+                Binding::WheelHold(wheel) => {
+                    if !button.supports_wheel_hold() {
+                        return false;
+                    }
+                    if !available(wheel.click()) {
+                        *binding = Binding::WheelHold(
+                            openlogi_core::binding::WheelHoldBinding::horizontal_scroll(
+                                default_binding(*button),
+                            ),
+                        );
+                    } else if wheel.click().requires_host_press_edges() {
+                        // A direct ring or held key needs both physical edges.
+                        *binding = Binding::Single(wheel.click().clone());
+                    }
+                    true
+                }
+            }
+        });
+        Self {
+            device_key: key.into(),
+            momentum: None,
+            pointing: Arc::new(pointing),
+            buttons: HostMouseButtons::from_bindings(&bindings),
+            precision_latched: false,
+            bindings,
+            pointer,
+        }
+    }
+
     fn button(&self, id: ButtonId) -> HookButton {
         HookButton {
             binding: self.bindings.get(&id).cloned(),
+            gesture: self.bindings.get(&id).is_some_and(Binding::is_gesture),
             pointer: self.pointer.as_ref().map(|pointer| pointer.press(id)),
+            device_key: Some(Arc::clone(&self.device_key)),
             ..HookButton::default()
         }
     }
@@ -103,11 +180,7 @@ struct ReaderProfile {
 }
 
 impl ReaderProfile {
-    fn sample(
-        &mut self,
-        hooks: &SharedHookMaps,
-        identity: &str,
-    ) -> Option<Arc<openlogi_core::config::HostPointerSettings>> {
+    fn sample(&mut self, hooks: &SharedHookMaps, identity: &str) -> Option<HostMouseProfile> {
         if self.identity != identity {
             identity.clone_into(&mut self.identity);
             self.mouse = None;
@@ -117,7 +190,12 @@ impl ReaderProfile {
             Err(TryLockError::WouldBlock) => {}
             Err(TryLockError::Poisoned(_)) => self.mouse = None,
         }
-        self.mouse.as_ref().map(|mouse| Arc::clone(&mouse.pointing))
+        self.mouse.as_ref().map(|mouse| HostMouseProfile {
+            momentum: mouse.momentum,
+            pointing: Arc::clone(&mouse.pointing),
+            buttons: mouse.buttons,
+            precision_latched: mouse.precision_latched,
+        })
     }
 
     fn button(&self, identity: &str, id: ButtonId) -> Option<HookButton> {
@@ -252,6 +330,8 @@ struct GestureHold {
     started_at: Instant,
     press: PressToken,
     swipe: SwipeAccumulator,
+    /// A host mouse owns its press-time directions across app and UI switches.
+    host_actions: Option<BTreeMap<GestureDirection, Action>>,
 }
 
 impl GestureHold {
@@ -263,7 +343,18 @@ impl GestureHold {
             started_at: now,
             press,
             swipe,
+            host_actions: None,
         }
+    }
+
+    fn host_action(&self, id: ButtonId, direction: GestureDirection) -> Option<Action> {
+        self.host_actions.as_ref().map(|actions| {
+            actions
+                .get(&direction)
+                .or_else(|| actions.get(&GestureDirection::Click))
+                .cloned()
+                .unwrap_or_else(|| default_binding(id))
+        })
     }
 
     /// End the hold, returning its exact token and whether it was a click. A
@@ -285,7 +376,7 @@ enum PressPhase {
     /// button per thread holds: a gesture press is first admitted by
     /// [`ButtonPresses::admit_from`], which refuses it while another
     /// button's hold is live and ends one that went stale.
-    HeldAsGesture { hold: GestureHold },
+    HeldAsGesture { hold: Box<GestureHold> },
     /// A remapped press whose lifecycle the runtime accepted. Its release is
     /// suppressed too, even when moving the pointer restores a native binding
     /// before the physical release. The token is the press to cancel when
@@ -300,6 +391,14 @@ enum PressPhase {
 }
 
 impl PressPhase {
+    fn token(&self) -> Option<&PressToken> {
+        match self {
+            Self::HeldAsGesture { hold } => Some(&hold.press),
+            Self::Suppressed { press } => Some(press),
+            Self::Diverted(_) | Self::Passthrough => None,
+        }
+    }
+
     fn disposition(&self) -> EventDisposition {
         match self {
             Self::HeldAsGesture { .. } | Self::Suppressed { .. } => EventDisposition::Suppress,
@@ -367,6 +466,13 @@ type PressKey = (ButtonId, Option<EventDevice>);
 #[derive(Default)]
 struct ButtonPresses {
     phases: HashMap<PressKey, PressPhase>,
+}
+
+struct GestureCommit {
+    press: PressToken,
+    button: ButtonId,
+    direction: GestureDirection,
+    host_action: Option<Action>,
 }
 
 impl ButtonPresses {
@@ -450,11 +556,18 @@ impl ButtonPresses {
         source: Option<&EventDevice>,
         now: Instant,
     ) -> HoldAdmission {
+        let host = source.and_then(|device| device.host_mouse.as_deref());
         let other = self
             .phases
             .iter()
             .find_map(|(&(button, ref held), phase)| match phase {
-                PressPhase::HeldAsGesture { hold } if button != id || held.as_ref() != source => {
+                PressPhase::HeldAsGesture { hold }
+                    if held
+                        .as_ref()
+                        .and_then(|device| device.host_mouse.as_deref())
+                        == host
+                        && (button != id || held.as_ref() != source) =>
+                {
                     Some((button, held.clone(), hold.press.clone(), hold.started_at))
                 }
                 _ => None,
@@ -472,17 +585,34 @@ impl ButtonPresses {
     /// Feed a pointer-move delta into the hold, tagging a committed swipe with
     /// its exact press token and held button. Returns `None` while still too
     /// short, already fired, or not holding.
-    fn accumulate(&mut self, dx: i32, dy: i32) -> Option<(PressToken, ButtonId, GestureDirection)> {
+    fn accumulate_from(&mut self, host: Option<&str>, dx: i32, dy: i32) -> Option<GestureCommit> {
         let (button, hold) =
             self.phases
                 .iter_mut()
-                .find_map(|(&(button, _), phase)| match phase {
-                    PressPhase::HeldAsGesture { hold } => Some((button, hold)),
+                .find_map(|(&(button, ref source), phase)| match phase {
+                    PressPhase::HeldAsGesture { hold }
+                        if source
+                            .as_ref()
+                            .and_then(|device| device.host_mouse.as_deref())
+                            == host =>
+                    {
+                        Some((button, hold))
+                    }
                     _ => None,
                 })?;
-        hold.swipe
-            .accumulate(dx, dy)
-            .map(|dir| (hold.press.clone(), button, dir))
+        let direction = hold.swipe.accumulate(dx, dy)?;
+        Some(GestureCommit {
+            press: hold.press.clone(),
+            button,
+            direction,
+            host_action: hold.host_action(button, direction),
+        })
+    }
+
+    #[cfg(test)]
+    fn accumulate(&mut self, dx: i32, dy: i32) -> Option<(PressToken, ButtonId, GestureDirection)> {
+        self.accumulate_from(None, dx, dy)
+            .map(|commit| (commit.press, commit.button, commit.direction))
     }
 }
 
@@ -583,14 +713,8 @@ fn handle_button(
     // device's hold or binding.
     for source in invalidated_sources {
         let phase = PRESSES.with_borrow_mut(|presses| presses.take_source(id, source));
-        match phase {
-            Some(PressPhase::HeldAsGesture { hold }) => {
-                dispatcher.cancel_stale_hook_press(&hold.press);
-            }
-            Some(PressPhase::Suppressed { press }) => {
-                dispatcher.cancel_stale_hook_press(&press);
-            }
-            _ => {}
+        if let Some(press) = phase.as_ref().and_then(PressPhase::token) {
+            dispatcher.cancel_stale_hook_press(press);
         }
     }
     if !button_source_may_remap(device) {
@@ -620,13 +744,10 @@ fn handle_button(
     // A lifecycle the runtime accepted for this press replaces a lost one on
     // the same button from the same device. Any other press must end a
     // displaced hold's lifecycle itself, or a shortcut it holds stays down.
-    let restarted = matches!(
-        phase,
-        PressPhase::HeldAsGesture { .. } | PressPhase::Suppressed { .. }
-    );
+    let restarted = phase.token().is_some();
     let displaced = PRESSES.with_borrow_mut(|presses| presses.press_at(id, device, phase));
-    if !restarted && let Some(PressPhase::HeldAsGesture { hold }) = displaced {
-        dispatcher.cancel_stale_hook_press(&hold.press);
+    if !restarted && let Some(press) = displaced.as_ref().and_then(PressPhase::token) {
+        dispatcher.cancel_stale_hook_press(press);
     }
     disposition
 }
@@ -655,8 +776,16 @@ fn start_press(
                 }
                 return dispatcher
                     .try_hook_button_down(device, button.device_key, id, None, target)
-                    .map_or(PressPhase::Passthrough, |press| PressPhase::HeldAsGesture {
-                        hold: GestureHold::new(press, now),
+                    .map_or(PressPhase::Passthrough, |press| {
+                        let mut hold = GestureHold::new(press, now);
+                        if device.is_some_and(|device| device.host_mouse.is_some())
+                            && let Some(Binding::Gesture(actions)) = button.binding
+                        {
+                            hold.host_actions = Some(actions);
+                        }
+                        PressPhase::HeldAsGesture {
+                            hold: Box::new(hold),
+                        }
                     });
             }
         }
@@ -696,12 +825,15 @@ fn end_press(
     let disposition = phase.disposition();
     match phase {
         PressPhase::HeldAsGesture { hold } => {
+            let host_click = hold.host_action(id, GestureDirection::Click);
             let (press, was_click) = hold.end();
             if was_click {
-                let action = hooks
-                    .try_read()
-                    .ok()
-                    .map(|m| resolve_gesture_click(&m.gestures, id));
+                let action = host_click.or_else(|| {
+                    hooks
+                        .try_read()
+                        .ok()
+                        .map(|m| resolve_gesture_click(&m.gestures, id))
+                });
                 if let Some(action) = action {
                     dispatcher.try_dispatch_while_pressed(&press, &action);
                 }
@@ -741,13 +873,31 @@ fn handle_moved(
     hooks: &SharedHookMaps,
     dispatcher: &ActionDispatcher,
 ) -> EventDisposition {
-    let commit = PRESSES.with_borrow_mut(|presses| presses.accumulate(delta_x, delta_y));
-    if let Some((press, button, dir)) = commit {
-        let action = hooks.try_read().ok().map(|m| {
-            m.gestures
-                .get(&button)
-                .and_then(|dirs| dirs.get(&dir).cloned())
-                .unwrap_or_else(|| resolve_gesture_click(&m.gestures, button))
+    handle_moved_from(None, delta_x, delta_y, hooks, dispatcher)
+}
+
+fn handle_moved_from(
+    host: Option<&str>,
+    delta_x: i32,
+    delta_y: i32,
+    hooks: &SharedHookMaps,
+    dispatcher: &ActionDispatcher,
+) -> EventDisposition {
+    let commit = PRESSES.with_borrow_mut(|presses| presses.accumulate_from(host, delta_x, delta_y));
+    if let Some(GestureCommit {
+        press,
+        button,
+        direction: dir,
+        host_action,
+    }) = commit
+    {
+        let action = host_action.or_else(|| {
+            hooks.try_read().ok().map(|m| {
+                m.gestures
+                    .get(&button)
+                    .and_then(|dirs| dirs.get(&dir).cloned())
+                    .unwrap_or_else(|| resolve_gesture_click(&m.gestures, button))
+            })
         });
         if let Some(action) = action {
             debug!(button = %button, ?dir, "gesture swipe committed");
@@ -883,7 +1033,12 @@ pub fn start(
                 }
             }
         }
+        HookEvent::HostMouseMotion {
+            identity,
+            delta: [dx, dy],
+        } => handle_moved_from(Some(&identity), dx, dy, &hooks, &dispatcher),
         HookEvent::MouseReaderStopped => {
+            PRESSES.with_borrow_mut(|presses| presses.phases.clear());
             dispatcher.cancel_hook_thread_buttons();
             EventDisposition::PassThrough
         }
@@ -899,7 +1054,7 @@ pub fn start(
             ActionDispatchTarget::capture,
         ),
     };
-    let result = Hook::start_with_host_pointer(handle, move |identity| {
+    let result = Hook::start_with_host_mouse(handle, move |identity| {
         HOST_READER_PROFILE.with_borrow_mut(|profile| profile.sample(&pointing_maps, identity))
     });
 

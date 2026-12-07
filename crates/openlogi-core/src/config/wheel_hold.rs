@@ -12,8 +12,13 @@ impl Config {
     /// No button holds the wheel by default.
     #[must_use]
     pub fn is_wheel_hold(&self, device_key: &str, button: ButtonId) -> bool {
-        self.stored_binding(device_key, button)
-            .is_some_and(Binding::is_wheel_hold)
+        self.devices.get(device_key).is_some_and(|device| {
+            device
+                .bindings
+                .get(&button)
+                .is_some_and(Binding::is_wheel_hold)
+                && (!device.is_protoarc(device_key) || device.allows_host_pointer_hold(button))
+        })
     }
 
     /// Turn wheel-hold on or off for `button` of `device_key`, keeping the
@@ -32,6 +37,13 @@ impl Config {
     /// ([`ButtonId::supports_wheel_hold`]) and when the mode already matches.
     pub fn set_wheel_hold(&mut self, device_key: &str, button: ButtonId, enabled: bool) {
         if !button.supports_wheel_hold() || self.is_wheel_hold(device_key, button) == enabled {
+            return;
+        }
+        if enabled
+            && self.devices.get(device_key).is_some_and(|device| {
+                device.is_protoarc(device_key) && !device.allows_host_pointer_hold(button)
+            })
+        {
             return;
         }
         if enabled && self.is_gesture_mode(device_key, button) {

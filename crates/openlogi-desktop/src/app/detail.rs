@@ -54,6 +54,7 @@ use crate::ui::theme::{
 
 mod backlight;
 mod easy_switch;
+mod host_channels;
 
 /// The preview plus the card's padding and its 1 px border. The border stays
 /// one pixel at every interface scale, so keep a little slack for it below 100 %.
@@ -995,6 +996,7 @@ fn device_tab(
                 easy_switch::EasySwitchFacts::current(cx),
                 pal,
             ))
+            .children(host_channels::host_channels_card(pal, cx))
             .when(host_switch_keyboard, |column| {
                 column.child(PanelCard::new(
                     tr!("device.switch_together"),
@@ -1158,35 +1160,30 @@ fn configuration_rows(state: Option<&AppState>) -> Vec<(SharedString, String)> {
         || tr!("profiles.default_profile").to_string(),
         str::to_owned,
     );
-    let mut rows = vec![(tr!("profiles.active_profile"), profile)];
-    if let Some(layout) = state
-        .and_then(AppState::current_record)
-        .filter(|record| record.is_host_mouse())
-        .and_then(DeviceRecord::button_layout)
-    {
-        rows.push((
-            tr!("profiles.button_bindings"),
-            layout.remappable().count().to_string(),
-        ));
-    } else {
-        rows.extend([
-            (
-                tr!("profiles.button_bindings"),
-                state.map_or(0, |s| s.button_bindings().len()).to_string(),
-            ),
-            (
-                tr!("profiles.gesture_bindings"),
-                state
-                    .map_or(0, AppState::device_gesture_binding_count)
-                    .to_string(),
-            ),
-            (
-                tr!("pointer.dpi_presets"),
-                state.map_or(0, |s| s.dpi_presets().len()).to_string(),
-            ),
-        ]);
-    }
-    rows
+    let buttons = state.map_or(0, |state| {
+        state
+            .current_record()
+            .filter(|record| record.is_host_mouse())
+            .and_then(DeviceRecord::button_layout)
+            .map_or_else(
+                || state.button_bindings().len(),
+                |layout| layout.remappable().count(),
+            )
+    });
+    vec![
+        (tr!("profiles.active_profile"), profile),
+        (tr!("profiles.button_bindings"), buttons.to_string()),
+        (
+            tr!("profiles.gesture_bindings"),
+            state
+                .map_or(0, AppState::device_gesture_binding_count)
+                .to_string(),
+        ),
+        (
+            tr!("pointer.dpi_presets"),
+            state.map_or(0, |s| s.dpi_presets().len()).to_string(),
+        ),
+    ]
 }
 
 /// "Manage this device": the device-wide switch, labelled On/Off like every
@@ -1355,6 +1352,8 @@ mod tests {
                     tr!("profiles.default_profile").to_string()
                 ),
                 (tr!("profiles.button_bindings"), "3".to_owned()),
+                (tr!("profiles.gesture_bindings"), "0".to_owned()),
+                (tr!("pointer.dpi_presets"), "0".to_owned()),
             ]
         );
     }

@@ -88,6 +88,12 @@ animate_desktop_switch_description = "Bureau précédent et Bureau suivant gliss
 openlogi = "OpenLogi"
 
 [device]
+host_channels = "Canaux de connexion"
+host_channels_help = "Changez de canal avec le bouton sous la souris. Les noms sont enregistrés sur cet ordinateur."
+host_channel_receiver = "Récepteur 2,4 GHz"
+host_channel_bluetooth = "Bluetooth %{number}"
+host_channel_label = "Nom du canal %{channel}"
+host_channel_label_help = "Laissez le champ vide pour retirer le nom."
 no_devices_connected = "Aucun appareil connecté"
 devices = "Appareils"
 device_count_plural = "%{count} appareils"
@@ -248,6 +254,14 @@ select_device_button_description = "Sélectionnez un bouton de l’appareil pour
 remove_profile_description = "Les affectations personnalisées de ce profil seront supprimées. Celles par défaut ne seront pas modifiées."
 
 [pointer]
+host_hold_conflict = "Un geste, un appui long, la roue des actions ou une action maintenue utilise toute la durée de l’appui. Dans Boutons, choisissez une action de clic pour utiliser ce bouton ici."
+host_momentum = "Prolonger un défilement rapide"
+host_momentum_description = "Tournez la molette rapidement plusieurs fois. Pour arrêter le défilement, tournez-la de nouveau ou appuyez sur un bouton de la souris."
+host_both_buttons = "Les deux"
+host_sensor_dpi = "DPI physiques"
+host_sensor_dpi_help = "Appuyez sur le bouton DPI et comptez les clignotements rouges : un pour 1000, deux pour 1600 et trois pour 2400."
+host_effective_dpi = "DPI effectifs"
+host_effective_dpi_help = "OpenLogi ajuste le déplacement du pointeur sur cet ordinateur. Le bouton DPI règle toujours le capteur."
 host_scroll_speed = "Vitesse de défilement"
 host_precision_speed = "Vitesse en mode précision"
 host_precision_button = "Mode précision"

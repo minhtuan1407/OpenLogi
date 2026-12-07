@@ -38,6 +38,12 @@ impl ConfigEdit {
         Ok(Self { config, file })
     }
 
+    /// The source revision the edit will compare before saving.
+    #[must_use]
+    pub fn revision(&self) -> ConfigRevision {
+        self.file.revision()
+    }
+
     /// The config as read, with the changes made to it so far.
     #[must_use]
     pub fn config(&self) -> &Config {

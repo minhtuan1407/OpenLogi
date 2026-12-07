@@ -32,6 +32,9 @@ impl Config {
         if let Binding::Gesture(map) = self.ensure_gesture_binding(device_key, button) {
             map.insert(direction, action);
         }
+        if let Some(device) = self.devices.get_mut(device_key) {
+            device.reconcile_host_button(device_key, button);
+        }
     }
 
     /// Ensure `button` on `device_key` is a [`Binding::Gesture`], creating the
@@ -112,6 +115,9 @@ impl Config {
             } else {
                 self.ensure_gesture_binding(device_key, button)
                     .fill_gesture_defaults();
+            }
+            if let Some(device) = self.devices.get_mut(device_key) {
+                device.reconcile_host_button(device_key, button);
             }
             return;
         }

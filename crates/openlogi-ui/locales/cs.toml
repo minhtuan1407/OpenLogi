@@ -88,6 +88,12 @@ animate_desktop_switch_description = "Předchozí plocha a Další plocha se na 
 openlogi = "OpenLogi"
 
 [device]
+host_channels = "Kanály připojení"
+host_channels_help = "Kanály přepínejte tlačítkem na spodní straně myši. Popisky se ukládají do tohoto počítače."
+host_channel_receiver = "Přijímač 2,4 GHz"
+host_channel_bluetooth = "Bluetooth %{number}"
+host_channel_label = "Popisek pro %{channel}"
+host_channel_label_help = "Chcete-li popisek odstranit, nechte pole prázdné."
 no_devices_connected = "Žádná připojená zařízení"
 devices = "Zařízení"
 device_count_plural = "Počet zařízení: %{count}"
@@ -248,6 +254,14 @@ select_device_button_description = "Vyberte tlačítko na zařízení a změňte
 remove_profile_description = "Odstraní vlastní přiřazení tlačítek v tomto profilu. Výchozí přiřazení se nezmění."
 
 [pointer]
+host_hold_conflict = "Gesto, dlouhé stisknutí, Kruh akcí nebo akce při podržení potřebují tlačítko od stisknutí až po uvolnění. Chcete-li ho použít zde, vyberte v části Tlačítka akci pro krátké stisknutí."
+host_momentum = "Setrvačné posouvání po rychlém otočení"
+host_momentum_description = "Několikrát rychle otočte kolečkem a posouvání bude pokračovat. Zastavíte ho dalším otočením nebo stisknutím tlačítka myši."
+host_both_buttons = "Obě"
+host_sensor_dpi = "Hardwarové nastavení DPI"
+host_sensor_dpi_help = "Po stisknutí tlačítka DPI na myši spočítejte červená bliknutí. Jedno znamená 1000, dvě 1600 a tři 2400."
+host_effective_dpi = "Efektivní DPI"
+host_effective_dpi_help = "OpenLogi upravuje pohyb ukazatele na tomto počítači. Citlivost snímače se nadále nastavuje tlačítkem DPI na myši."
 host_scroll_speed = "Rychlost posouvání"
 host_precision_speed = "Rychlost v přesném režimu"
 host_precision_button = "Přesný režim"

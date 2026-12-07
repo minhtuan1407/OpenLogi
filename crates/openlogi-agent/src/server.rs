@@ -112,6 +112,9 @@ impl AgentServer {
         &self,
         saved: Option<&SavedConfig>,
     ) -> Result<ConfigRevision, ConfigReloadError> {
+        // A preset button also saves and publishes config. Hold the same lock
+        // from the file read through publication so an older read cannot win.
+        let mut orchestrator = self.orchestrator.lock().await;
         match ConfigFile::load_or_default() {
             Ok((config, file)) => {
                 let revision = file.revision();
@@ -126,14 +129,11 @@ impl AgentServer {
                 #[cfg(target_os = "macos")]
                 crate::tray::set_config(Arc::new(config.clone()));
                 match saved {
-                    None => self.orchestrator.lock().await.reload_config(config),
-                    Some(saved) => self
-                        .orchestrator
-                        .lock()
-                        .await
-                        .reload_saved_config(config, revision, saved),
+                    None => orchestrator.reload_config(config),
+                    Some(saved) => orchestrator.reload_saved_config(config, revision, saved),
                 }
                 self.observable.set_config_revision(revision);
+                drop(orchestrator);
                 self.dispatcher.cancel_all_buttons();
                 // The GUI's launch-at-login toggle reaches us through this
                 // reload, so re-reconcile the autostart from the new config.

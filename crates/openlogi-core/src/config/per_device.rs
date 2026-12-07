@@ -36,11 +36,9 @@ impl Config {
     /// [`Self::set_gesture_direction`] to edit one direction of a gesture
     /// binding in place).
     pub fn set_binding(&mut self, device_key: &str, button: ButtonId, binding: Binding) {
-        self.devices
-            .entry(device_key.to_string())
-            .or_default()
-            .bindings
-            .insert(button, binding);
+        let device = self.devices.entry(device_key.to_string()).or_default();
+        device.bindings.insert(button, binding);
+        device.reconcile_host_button(device_key, button);
     }
 
     /// Actions Ring settings for `device_key`, falling back to defaults when

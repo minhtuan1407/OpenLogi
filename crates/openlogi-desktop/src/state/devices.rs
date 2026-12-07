@@ -130,6 +130,14 @@ impl DeviceRecord {
         self.driver_id.as_deref() == Some(openlogi_core::hid::PROTOARC_EM11_NL_DRIVER_ID)
     }
 
+    /// Whether this driver receives the raw wheel while a side button is down.
+    pub(crate) fn supports_wheel_hold(&self) -> bool {
+        self.is_host_mouse()
+            || self
+                .capabilities
+                .is_some_and(|caps| caps.virtual_thumbwheel)
+    }
+
     /// [`Self::capabilities`], or the set presumed when none is measured:
     /// from the kind, or only the host-side set for a HID++ 1.0 device, whose
     /// DPI or lighting control would have no effect (#2161).

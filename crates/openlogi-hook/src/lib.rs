@@ -39,6 +39,9 @@ pub use openlogi_core::binding::ButtonId;
 pub use openlogi_core::config::KeyModifiers;
 pub use openlogi_core::scroll::ScrollDelta;
 
+mod host_mouse;
+pub use host_mouse::{HostMouseButtons, HostMouseProfile};
+
 mod pointer;
 pub use pointer::{
     PointerContext, PointerTarget, pointer_context, pointer_context_supported,
@@ -265,9 +268,16 @@ pub struct KeyEvent {
 pub enum HookEvent {
     /// Mouse button / scroll / move event.
     Mouse(MouseEvent),
+    /// Raw motion during a gesture on this exact physical host mouse.
+    HostMouseMotion {
+        /// Opaque identity of the physical reader that observed the motion.
+        identity: Arc<str>,
+        /// Horizontal and vertical device counts from the same evdev report.
+        delta: [i32; 2],
+    },
     /// Keyboard event (function-key remapper path).
     Key(KeyEvent),
-    /// A per-device reader is closing. Cancel presses owned by that reader.
+    /// A per-device reader closed or lost synchronization. Cancel its presses.
     MouseReaderStopped,
 }
 
@@ -594,6 +604,16 @@ impl Hook {
         + Send
         + Sync
         + 'static,
+    ) -> Result<Self, HookError> {
+        Self::start_with_host_mouse(cb, move |identity| pointing(identity).map(Into::into))
+    }
+
+    /// Start with the button modes and pointer settings sampled together for
+    /// each physical mouse report. An active reader keeps its last complete
+    /// snapshot while a profile is being published.
+    pub fn start_with_host_mouse(
+        cb: impl Fn(HookEvent) -> EventDisposition + Send + Sync + 'static,
+        pointing: impl Fn(&str) -> Option<HostMouseProfile> + Send + Sync + 'static,
     ) -> Result<Self, HookError> {
         std::cfg_select! {
             target_os = "linux" => linux::start_with_host_pointer(cb, pointing).map(|inner| Self { inner: Some(inner) }),

@@ -2,7 +2,10 @@
 
 use tracing::debug;
 
-use openlogi_core::config::{Config, HostPointerSettings, MomentumScrolling};
+use openlogi_core::config::{
+    Config, HostEffectiveDpi, HostPointerSettings, MomentumScrolling, host_dpi_presets,
+};
+use openlogi_core::hid::Dpi;
 
 use crate::state::devices::DeviceRecord;
 
@@ -10,16 +13,65 @@ use super::events::StateEvents;
 use super::{AppState, DeviceKey, StateEvent};
 
 impl AppState {
+    /// Software coast is opt-in for each host mouse, even when HID++ mice follow General.
+    pub(crate) fn host_momentum(&self, key: &DeviceKey) -> Option<MomentumScrolling> {
+        let record = self
+            .current_record()
+            .filter(|record| record.is_host_mouse() && &record.device_key() == key)?;
+        Some(
+            self.config
+                .devices
+                .get(record.persistent_config_key()?)
+                .and_then(|device| device.momentum_scrolling)
+                .unwrap_or_default(),
+        )
+    }
+
+    pub(crate) fn commit_host_momentum(
+        &mut self,
+        key: &DeviceKey,
+        change: impl FnOnce(&mut MomentumScrolling),
+    ) -> StateEvents {
+        let Some(previous) = self.host_momentum(key) else {
+            return StateEvents::none();
+        };
+        let mut next = previous;
+        change(&mut next);
+        if next == previous {
+            return StateEvents::none();
+        }
+        self.config.edit(|config| {
+            config.set_device_momentum_scrolling(
+                key.as_str(),
+                (next != MomentumScrolling::default()).then_some(next),
+            );
+        });
+        self.persist_and_reload("host wheel momentum");
+        StateEvent::DeviceConfigChanged(key.clone()).into()
+    }
+
+    /// Whether the selected host mouse's global button binding needs its original press and release.
+    pub(crate) fn host_hold_blocked(&self, button: openlogi_core::binding::ButtonId) -> bool {
+        self.current_record()
+            .filter(|record| record.is_host_mouse())
+            .and_then(DeviceRecord::persistent_config_key)
+            .and_then(|key| self.config.devices.get(key))
+            .is_some_and(|device| !device.allows_host_pointer_hold(button))
+    }
+
     /// Saved pointer and wheel controls for the selected host-managed mouse.
     pub(crate) fn current_host_pointer(&self) -> Option<(DeviceKey, HostPointerSettings)> {
         let record = self
             .current_record()
             .filter(|record| record.is_host_mouse())?;
-        let settings = self
+        let mut settings = self
             .config
             .devices
             .get(record.persistent_config_key()?)
             .map_or_else(HostPointerSettings::default, |device| device.host_pointer);
+        settings.precision_button = settings
+            .precision_button
+            .filter(|thumb| !self.host_hold_blocked(thumb.button_id()));
         Some((record.device_key(), settings))
     }
 
@@ -37,7 +89,11 @@ impl AppState {
         }
         let mut next = previous;
         change(&mut next);
-        if next == previous {
+        if next == previous
+            || next
+                .precision_button
+                .is_some_and(|thumb| self.host_hold_blocked(thumb.button_id()))
+        {
             return StateEvents::none();
         }
         self.config.edit(|config| {
@@ -49,6 +105,68 @@ impl AppState {
         });
         self.persist_and_reload("host pointer settings");
         StateEvent::DeviceConfigChanged(selected).into()
+    }
+
+    /// Select an effective DPI while this same calibrated mouse is still selected.
+    pub(crate) fn set_host_dpi(
+        &mut self,
+        key: &DeviceKey,
+        target: HostEffectiveDpi,
+        index: Option<usize>,
+    ) -> StateEvents {
+        if let Some(index) = index
+            && host_dpi_presets(&self.dpi_presets()).get(index) != Some(&target)
+        {
+            return StateEvents::none();
+        }
+        self.commit_host_pointer(key, |settings| {
+            if let Some(calibration) = &mut settings.calibration {
+                calibration.effective_dpi = target;
+                calibration.preset_index = index;
+            }
+        })
+    }
+
+    /// Save the current level, or remove the chip at its expected position.
+    /// A stale click cannot alter another device or a replaced chip.
+    pub(crate) fn edit_host_presets(
+        &mut self,
+        key: &DeviceKey,
+        level: HostEffectiveDpi,
+        remove_at: Option<usize>,
+    ) -> StateEvents {
+        let Some((selected, settings)) = self.current_host_pointer() else {
+            return StateEvents::none();
+        };
+        let Some(mut calibration) = settings.calibration.filter(|_| selected == *key) else {
+            return StateEvents::none();
+        };
+        let mut levels = host_dpi_presets(&self.dpi_presets());
+        if let Some(index) = remove_at {
+            if levels.get(index) != Some(&level) {
+                return StateEvents::none();
+            }
+            levels.remove(index);
+            calibration.preset_index = calibration.preset_index.and_then(|active| {
+                (active != index).then(|| if active > index { active - 1 } else { active })
+            });
+        } else {
+            levels.push(level);
+        }
+        self.config.edit(|config| {
+            config.set_dpi_presets(
+                key.as_str(),
+                levels
+                    .into_iter()
+                    .map(|dpi| Dpi::new(dpi.into_inner()))
+                    .collect(),
+            );
+            if let Some(device) = config.devices.get_mut(key.as_str()) {
+                device.host_pointer.calibration = Some(calibration);
+            }
+        });
+        self.persist_and_reload("host DPI presets");
+        StateEvent::DpiChanged(selected).into()
     }
 
     /// Whether the active device's scroll wheel is inverted (issue #126).

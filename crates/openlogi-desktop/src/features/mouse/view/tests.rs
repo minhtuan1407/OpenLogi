@@ -87,6 +87,8 @@ fn assert_forward_binding(cx: &mut VisualTestContext, expected: &Action) {
 fn protoarc_button_picker_saves_a_host_action(cx: &mut TestAppContext) {
     use crate::state::tests::protoarc_mouse;
 
+    let _locale = LOCALE_LOCK.lock().unwrap();
+    rust_i18n::set_locale("en");
     cx.update(gpui_kit::init);
     install_app_state(cx);
     cx.update(|cx| {
@@ -102,19 +104,71 @@ fn protoarc_button_picker_saves_a_host_action(cx: &mut TestAppContext) {
             state.select_device(index)
         });
     });
-    let (_view, cx) = cx.add_window_view(MouseModelView::new);
+    let (view, cx) = cx.add_window_view(MouseModelView::new);
     cx.simulate_resize(size(px(1200.), px(1000.)));
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(cx.debug_bounds("label-card-Button(DpiToggle)").is_none());
     click_picker_control(cx, "label-card-Button(Forward)");
-    assert!(cx.debug_bounds("inspector-use-gestures").is_none());
+    assert!(cx.debug_bounds("inspector-gesture-control").is_some());
+    assert!(cx.debug_bounds("inspector-wheel-hold-row").is_some());
     click_picker_control(cx, "inspector-current-action");
     assert!(
         cx.debug_bounds("inspector-action-CycleDpiPresets")
             .is_none()
     );
+    view.update_in(cx, |view, window, cx| {
+        view.action_search
+            .update(cx, |input, cx| input.set_value("Actions Ring", window, cx));
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    click_picker_control(cx, "inspector-action-ShowActionsRing");
+    assert_forward_binding(cx, &Action::ShowActionsRing);
+    click_picker_control(cx, "inspector-wheel-hold-row-control");
+    cx.update(|_, cx| {
+        let state = AppState::try_read(cx).unwrap();
+        assert!(state.host_hold_blocked(ButtonId::Forward));
+        assert!(!state.wheel_hold_buttons().contains(&ButtonId::Forward));
+    });
+    assert_forward_binding(cx, &Action::ShowActionsRing);
+    click_picker_control(cx, "inspector-current-action");
+    assert!(
+        cx.debug_bounds("inspector-action-EasySwitchChannel1")
+            .is_none()
+    );
     click_picker_control(cx, "inspector-action-Copy");
     assert_forward_binding(cx, &Action::Copy);
+    cx.update(|_, cx| {
+        AppState::apply(cx, |state| {
+            let (key, _) = state.current_host_pointer().unwrap();
+            state.commit_host_pointer(&key, |settings| {
+                settings.set_sensor_dpi(Some(
+                    openlogi_core::config::HostSensorDpi::try_from(1600).unwrap(),
+                ));
+            })
+        });
+        AppState::apply(cx, |state| {
+            let (key, _) = state.current_host_pointer().unwrap();
+            state.edit_host_presets(
+                &key,
+                openlogi_core::config::HostEffectiveDpi::try_from(800).unwrap(),
+                None,
+            )
+        });
+    });
+    click_picker_control(cx, "inspector-current-action");
+    view.update_in(cx, |view, window, cx| {
+        view.action_search
+            .update(cx, |input, cx| input.set_value("DPI Preset 1", window, cx));
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    click_picker_control(cx, "inspector-action-SetDpiPreset(0)");
+    assert_forward_binding(cx, &Action::SetDpiPreset(0));
+    click_picker_control(cx, "inspector-gesture-control");
+    cx.update(|_, cx| {
+        let state = AppState::try_read(cx).unwrap();
+        assert!(state.gesture_bindings().contains_key(&ButtonId::Forward));
+        assert!(state.device_gesture_binding_count() > 0);
+    });
 }
 
 #[gpui::test]

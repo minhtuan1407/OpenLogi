@@ -88,6 +88,12 @@ animate_desktop_switch_description = "Mesa Anterior e Próxima Mesa deslizam par
 openlogi = "OpenLogi"
 
 [device]
+host_channels = "Canais de conexão"
+host_channels_help = "Alterne o canal com o botão na parte de baixo do mouse. Os nomes ficam salvos neste computador."
+host_channel_receiver = "Receptor de 2,4 GHz"
+host_channel_bluetooth = "Bluetooth %{number}"
+host_channel_label = "Nome para %{channel}"
+host_channel_label_help = "Deixe o campo em branco para remover o nome."
 no_devices_connected = "Nenhum dispositivo conectado"
 devices = "Dispositivos"
 device_count_plural = "%{count} dispositivos"
@@ -248,6 +254,14 @@ select_device_button_description = "Selecione um botão no dispositivo para alte
 remove_profile_description = "Isso exclui as atribuições personalizadas deste perfil. As atribuições padrão não serão afetadas."
 
 [pointer]
+host_hold_conflict = "Gestos, pressionamentos longos, o Anel de ações e ações executadas enquanto o botão está pressionado usam o botão até você soltá-lo. Para usá-lo aqui, escolha uma ação de toque curto em Botões."
+host_momentum = "Continuar rolando após uma rolagem rápida"
+host_momentum_description = "Gire a roda rapidamente algumas vezes para a rolagem continuar sozinha. Gire a roda de novo ou pressione um botão do mouse para parar."
+host_both_buttons = "Ambos"
+host_sensor_dpi = "DPI físico do mouse"
+host_sensor_dpi_help = "Pressione o botão de DPI do mouse e conte as piscadas vermelhas. Uma indica 1000, duas indicam 1600 e três indicam 2400."
+host_effective_dpi = "DPI efetivo"
+host_effective_dpi_help = "O OpenLogi ajusta a distância percorrida pelo ponteiro neste computador. O botão de DPI do mouse continua controlando o sensor."
 host_scroll_speed = "Velocidade de rolagem"
 host_precision_speed = "Velocidade no modo de precisão"
 host_precision_button = "Modo de precisão"

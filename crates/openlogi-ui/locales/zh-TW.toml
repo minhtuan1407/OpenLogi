@@ -88,6 +88,12 @@ animate_desktop_switch_description = "「上一個桌面」和「下一個桌面
 openlogi = "OpenLogi"
 
 [device]
+host_channels = "連線頻道"
+host_channels_help = "按滑鼠底部的按鈕切換頻道。名稱儲存在這台電腦上。"
+host_channel_receiver = "2.4 GHz 接收器"
+host_channel_bluetooth = "藍牙 %{number}"
+host_channel_label = "%{channel} 的名稱"
+host_channel_label_help = "留空可移除名稱。"
 no_devices_connected = "沒有已連線的裝置"
 devices = "裝置"
 device_count_plural = "%{count} 個裝置"
@@ -248,6 +254,14 @@ select_device_button_description = "選擇裝置上的按鍵以變更其功能�
 remove_profile_description = "這會刪除此設定檔的自訂按鍵指派，不會影響預設指派。"
 
 [pointer]
+host_hold_conflict = "手勢、長按、動作環和按住執行的動作會使用整次按鍵。若要在這裡使用這個按鈕，請先在「按鈕」中為它選擇點按動作。"
+host_momentum = "快速捲動後滑行"
+host_momentum_description = "連續快速轉動滾輪即可開始滑行。再轉動滾輪或按下滑鼠按鈕即可停止。"
+host_both_buttons = "兩者"
+host_sensor_dpi = "感應器 DPI"
+host_sensor_dpi_help = "按下 DPI 按鈕後觀察紅燈：閃一次代表 1000，兩次代表 1600，三次代表 2400。"
+host_effective_dpi = "有效 DPI"
+host_effective_dpi_help = "OpenLogi 在這台電腦上調整游標移動距離。感應器仍由滑鼠的 DPI 按鈕設定。"
 host_scroll_speed = "捲動速度"
 host_precision_speed = "精細模式速度"
 host_precision_button = "精細模式"

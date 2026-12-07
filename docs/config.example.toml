@@ -1,5 +1,5 @@
 # OpenLogi configuration example. Copy only the sections you need.
-schema_version = 12
+schema_version = 13
 selected_device = "receiver:aabbccdd:slot:1"
 
 [app_settings]
@@ -187,7 +187,17 @@ scroll_speed = 100
 reverse_scroll = false
 precision_speed = 50
 precision_button = "forward"
-horizontal_button = "back"
+# Optional. Set sensor_dpi to the physical level selected on the mouse.
+# [devices."serial:protoarc-example".host_pointer.calibration]
+# sensor_dpi = 1600
+# effective_dpi = 800
+
+[devices."serial:protoarc-example".bindings]
+Back = { click = "MouseBack", wheel = "HorizontalScroll" }
+
+# Optional labels for the physical channel button, saved on this computer.
+[devices."serial:protoarc-example".host_channel_labels]
+bluetooth_1 = "Desk"
 
 # Global function-key remapping, independent of a device.
 [keyboard.bindings]

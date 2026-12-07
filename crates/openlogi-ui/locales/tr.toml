@@ -88,6 +88,12 @@ animate_desktop_switch_description = "Önceki Masaüstü ve Sonraki Masaüstü, 
 openlogi = "OpenLogi"
 
 [device]
+host_channels = "Bağlantı kanalları"
+host_channels_help = "Farenin altındaki düğmeyle kanal değiştirin. Kanal adları bu bilgisayara kaydedilir."
+host_channel_receiver = "2,4 GHz alıcı"
+host_channel_bluetooth = "Bluetooth %{number}"
+host_channel_label = "%{channel} için ad"
+host_channel_label_help = "Adı kaldırmak için alanı boş bırakın."
 no_devices_connected = "Bağlı cihaz yok"
 devices = "Cihazlar"
 device_count_plural = "%{count} cihaz"
@@ -248,6 +254,14 @@ select_device_button_description = "Ne yapacağını değiştirmek için cihaz �
 remove_profile_description = "Bu, profildeki özel düğme atamalarını siler. Varsayılan atamalar etkilenmez."
 
 [pointer]
+host_hold_conflict = "Hareketler, uzun basma, Eylem Halkası ve düğme basılıyken çalışan eylemler, düğmeyi basıldığı andan bırakıldığı ana kadar kullanır. Düğmeyi burada kullanmak için Düğmeler bölümünde kısa basma eylemi seçin."
+host_momentum = "Hızlı kaydırmadan sonra kaymaya devam et"
+host_momentum_description = "Tekerleği birkaç kez hızla çevirirseniz kaydırma kendiliğinden devam eder. Durdurmak için tekerleği tekrar çevirin veya bir fare düğmesine basın."
+host_both_buttons = "İkisi de"
+host_sensor_dpi = "Farenin fiziksel DPI ayarı"
+host_sensor_dpi_help = "Farenin DPI düğmesine bastığınızda kırmızı ışığın kaç kez yanıp söndüğünü sayın. Bir kez 1000, iki kez 1600, üç kez 2400 demektir."
+host_effective_dpi = "Etkin DPI"
+host_effective_dpi_help = "OpenLogi bu bilgisayarda işaretçinin hareket mesafesini ayarlar. Sensörün hassasiyetini yine farenin DPI düğmesi belirler."
 host_scroll_speed = "Kaydırma hızı"
 host_precision_speed = "Hassas mod hızı"
 host_precision_button = "Hassas mod"

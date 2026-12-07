@@ -1,12 +1,19 @@
 //! Input processing for a physical Bluetooth EM11 NL. State belongs to its
 //! evdev reader so two mice never share a held thumb or a fractional delta.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 use std::ops::ControlFlow;
+use std::os::fd::{AsFd, AsRawFd, RawFd};
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Instant, SystemTime};
 
+use evdev::raw_stream::RawDevice;
+use evdev::uinput::VirtualDevice;
 use evdev::{
-    BusType, Device, EventSummary, EventType, InputEvent, KeyCode, RelativeAxisCode,
+    AttributeSet, BusType, Device, EventSummary, EventType, InputEvent, KeyCode, RelativeAxisCode,
     SynchronizationCode,
 };
 use openlogi_core::binding::ButtonId;
@@ -15,7 +22,62 @@ use openlogi_core::hid::host_mouse::{linux_input_hid_parent, protoarc, protoarc_
 
 use super::wheel::{WheelAxis, WheelEvent};
 use super::{Callbacks, HIRES_UNITS_PER_TICK, dispatch, key_to_button};
-use crate::{EventDevice, EventDisposition, HookEvent};
+use crate::host_mouse::ButtonMode;
+use crate::{EventDevice, EventDisposition, HookEvent, HostMouseButtons, HostMouseProfile};
+
+mod glide;
+
+/// The synchronized evdev reader fabricates button edges after an overrun.
+/// Host gestures need the raw loss marker. A duplicate of the grabbed file
+/// description shares its kernel queue and stays attached to the same node.
+pub(super) fn run(
+    device: &Device,
+    source: &EventDevice,
+    output: &mut VirtualDevice,
+    callbacks: &Callbacks,
+    stop: &AtomicBool,
+    stop_fd: RawFd,
+    path: &Path,
+) -> io::Result<()> {
+    let mut raw = RawDevice::from_fd(device.as_fd().try_clone_to_owned()?)?;
+    let hires = device
+        .supported_relative_axes()
+        .is_some_and(super::has_hi_res_wheel);
+    let mut reader = Reader::new(hires);
+    let mut coast = Vec::new();
+    while !stop.load(Ordering::Relaxed) {
+        match super::wait(raw.as_raw_fd(), stop_fd, reader.deadline()) {
+            super::Wake::Stop => break,
+            super::Wake::Deadline => {
+                reader.coast(Instant::now(), source, callbacks, &mut coast);
+                if super::emit_report(output, &mut coast, path).is_break() {
+                    break;
+                }
+            }
+            super::Wake::Readable => {
+                let events = raw.fetch_events()?;
+                let (read_at, wall_at) = (Instant::now(), SystemTime::now());
+                for event in events {
+                    let now = super::report_time(read_at, wall_at, event.timestamp());
+                    if reader
+                        .event(
+                            event,
+                            now,
+                            source,
+                            callbacks,
+                            || device.get_key_state(),
+                            |report| super::emit_report(output, report, path),
+                        )?
+                        .is_break()
+                    {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
 
 pub(super) fn identity(path: &Path, device: &Device) -> Option<Arc<str>> {
     let id = device.input_id();
@@ -60,9 +122,31 @@ pub(super) struct Reader {
     input: Vec<InputEvent>,
     output: Vec<InputEvent>,
     pointing: Pointing,
+    dropped: bool,
+    /// Keys this virtual mouse actually forwarded as down.
+    native_down: BTreeSet<KeyCode>,
 }
 
 impl Reader {
+    pub(super) fn deadline(&self) -> Option<Instant> {
+        self.pointing.glide.deadline()
+    }
+
+    pub(super) fn coast(
+        &mut self,
+        now: Instant,
+        source: &EventDevice,
+        callbacks: &Callbacks,
+        out: &mut Vec<InputEvent>,
+    ) {
+        let profile = source
+            .host_mouse
+            .as_deref()
+            .and_then(|key| (callbacks.pointing)(key));
+        self.pointing.update(profile);
+        self.pointing.step_glide(now, out);
+    }
+
     pub(super) fn new(hires: bool) -> Self {
         Self {
             pointing: Pointing::new(hires),
@@ -73,41 +157,86 @@ impl Reader {
     pub(super) fn event(
         &mut self,
         event: InputEvent,
+        now: Instant,
         source: &EventDevice,
         callbacks: &Callbacks,
+        physical_keys: impl FnOnce() -> io::Result<AttributeSet<KeyCode>>,
         emit: impl FnOnce(&mut Vec<InputEvent>) -> ControlFlow<()>,
-    ) -> ControlFlow<()> {
+    ) -> io::Result<ControlFlow<()>> {
         match event.destructure() {
             EventSummary::Synchronization(_, SynchronizationCode::SYN_DROPPED, _) => {
+                if self.dropped {
+                    return Ok(ControlFlow::Continue(()));
+                }
+                self.dropped = true;
                 self.input.clear();
-                self.pointing.update(None);
+                self.pointing = Pointing::new(self.pointing.hires);
+                (callbacks.event)(HookEvent::MouseReaderStopped);
             }
-            EventSummary::Synchronization(..) => {
-                let profile = source
-                    .host_mouse
-                    .as_deref()
-                    .and_then(|key| (callbacks.pointing)(key));
-                self.pointing.report(
-                    profile,
-                    &self.input,
-                    source,
-                    &*callbacks.event,
-                    &mut self.output,
-                );
-                self.input.clear();
-                return emit(&mut self.output);
+            EventSummary::Synchronization(_, SynchronizationCode::SYN_REPORT, _) => {
+                if self.dropped {
+                    self.reconcile(&physical_keys()?);
+                    self.dropped = false;
+                } else {
+                    let profile = source
+                        .host_mouse
+                        .as_deref()
+                        .and_then(|key| (callbacks.pointing)(key));
+                    self.pointing.report(
+                        profile,
+                        &self.input,
+                        now,
+                        source,
+                        &*callbacks.event,
+                        &mut self.output,
+                    );
+                    self.input.clear();
+                }
+                // EVIOCGKEY can include a later edge already in this read.
+                // Forward each native transition exactly once.
+                self.output.retain(|event| match event.destructure() {
+                    EventSummary::Key(_, key, 0) => self.native_down.remove(&key),
+                    EventSummary::Key(_, key, 1) => self.native_down.insert(key),
+                    _ => true,
+                });
+                return Ok(emit(&mut self.output));
             }
-            _ => self.input.push(event),
+            EventSummary::Synchronization(..) => {}
+            _ if !self.dropped => self.input.push(event),
+            _ => {}
         }
-        ControlFlow::Continue(())
+        Ok(ControlFlow::Continue(()))
+    }
+
+    fn reconcile(&mut self, physical: &evdev::AttributeSetRef<KeyCode>) {
+        for &key in &self.native_down {
+            if !physical.contains(key) {
+                self.output
+                    .push(InputEvent::new(EventType::KEY.0, key.0, 0));
+            }
+        }
+        for key in physical {
+            let was_native = self.native_down.contains(&key);
+            if key_to_button(key).is_some_and(ButtonId::is_os_hook_button) {
+                // A snapshot says nothing about the down edge's binding.
+                // Its up can end a genuine native hold, never a mapped action.
+                self.pointing.recovered.insert(key, was_native);
+            } else if !was_native {
+                self.output
+                    .push(InputEvent::new(EventType::KEY.0, key.0, 1));
+            }
+        }
     }
 }
 
 #[derive(Default)]
 struct Pointing {
+    glide: glide::WheelGlide,
     hires: bool,
-    profile: Option<Arc<HostPointerSettings>>,
+    profile: Option<HostMouseProfile>,
     thumbs: [Thumb; 2],
+    gestures: BTreeSet<ButtonId>,
+    recovered: BTreeMap<KeyCode, bool>,
     motion: [i64; 2],
     wheel: [WheelCarry; 2],
 }
@@ -137,21 +266,44 @@ impl Pointing {
         }
     }
 
-    fn update(&mut self, next: Option<Arc<HostPointerSettings>>) {
+    fn update(&mut self, next: Option<HostMouseProfile>) {
         let unchanged = match (&self.profile, &next) {
-            (Some(old), Some(new)) => Arc::ptr_eq(old, new),
+            (Some(old), Some(new)) => Arc::ptr_eq(&old.pointing, &new.pointing) && old == new,
             (None, None) => true,
             _ => false,
         };
         if unchanged {
             return;
         }
-        if self.profile.as_deref() == next.as_deref() {
+        self.glide.clear();
+        if self.profile.as_ref().and_then(|profile| profile.momentum)
+            != next.as_ref().and_then(|profile| profile.momentum)
+        {
+            self.wheel[0] = WheelCarry::default();
+        }
+        if let Some((old, new)) = self
+            .profile
+            .as_ref()
+            .zip(next.as_ref())
+            .filter(|(old, new)| old.pointing == new.pointing)
+        {
             // A different app or tap binding cannot receive the old click.
             // Per-device movement and a physically held modifier still apply.
-            for thumb in &mut self.thumbs {
-                if matches!(thumb, Thumb::Pending(_)) {
+            for (button, thumb) in [HostThumbButton::Back, HostThumbButton::Forward]
+                .into_iter()
+                .zip(&mut self.thumbs)
+            {
+                if old.buttons.mode(button.button_id()) != new.buttons.mode(button.button_id())
+                    && !matches!(thumb, Thumb::Up)
+                {
+                    *thumb = Thumb::Canceled;
+                } else if matches!(thumb, Thumb::Pending(_)) {
                     *thumb = Thumb::Used;
+                }
+                if redirects_wheel(button, *old.pointing, old.buttons)
+                    != redirects_wheel(button, *new.pointing, new.buttons)
+                {
+                    self.wheel = Default::default();
                 }
             }
         } else {
@@ -168,15 +320,35 @@ impl Pointing {
 
     fn report(
         &mut self,
-        profile: Option<Arc<HostPointerSettings>>,
+        profile: Option<HostMouseProfile>,
         input: &[InputEvent],
+        now: Instant,
         source: &EventDevice,
         cb: &dyn Fn(HookEvent) -> EventDisposition,
         out: &mut Vec<InputEvent>,
     ) {
         self.update(profile);
-        let settings = self.profile.as_deref().copied().unwrap_or_default();
+        let settings = self
+            .profile
+            .as_ref()
+            .map_or_else(HostPointerSettings::default, |profile| *profile.pointing);
+        let buttons = self
+            .profile
+            .as_ref()
+            .map_or_else(HostMouseButtons::default, |profile| profile.buttons);
+        let precision_latched = self
+            .profile
+            .as_ref()
+            .is_some_and(|profile| profile.precision_latched);
         if settings == HostPointerSettings::default()
+            && self
+                .profile
+                .as_ref()
+                .is_none_or(|profile| profile.momentum.is_none())
+            && !precision_latched
+            && buttons == HostMouseButtons::default()
+            && self.gestures.is_empty()
+            && self.recovered.is_empty()
             && self.thumbs.iter().all(|thumb| matches!(thumb, Thumb::Up))
         {
             out.extend(input.iter().filter_map(|&event| forward(event, source, cb)));
@@ -186,39 +358,19 @@ impl Pointing {
             matches!(WheelEvent::try_from(event), Ok(WheelEvent::HiRes(WheelAxis::Vertical, value)) if value != 0)
         });
         let mut report_horizontal = None;
+        let mut delta = [0_i32; 2];
         for &event in input {
             match event.destructure() {
                 EventSummary::Key(_, key, _) => {
-                    if let Some(thumb) = thumb_for(key) {
-                        self.thumb_edge(thumb, event, settings, source, cb, out);
-                    } else {
-                        out.extend(forward(event, source, cb));
-                    }
+                    self.glide.clear();
+                    flush_gesture_motion(&mut delta, source, cb);
+                    self.key_edge(key, event, settings, source, cb, out);
                 }
                 EventSummary::RelativeAxis(
                     _,
                     axis @ (RelativeAxisCode::REL_X | RelativeAxisCode::REL_Y),
-                    value,
-                ) => {
-                    let precision = value != 0 && self.use_thumb(settings.precision_button);
-                    let gain = i64::from(settings.pointer_speed.percent())
-                        * if precision {
-                            i64::from(settings.precision_speed.percent())
-                        } else {
-                            100
-                        };
-                    let slot = usize::from(axis == RelativeAxisCode::REL_Y);
-                    if gain == 10_000 && self.motion[slot] == 0 {
-                        out.push(event);
-                    } else {
-                        let value = divide_with_carry(
-                            i64::from(value) * gain,
-                            10_000,
-                            &mut self.motion[slot],
-                        );
-                        push_axis(out, axis, bounded(value));
-                    }
-                }
+                    _,
+                ) => self.pointer_motion(event, axis, settings, precision_latched, &mut delta, out),
                 _ => match WheelEvent::try_from(event) {
                     Ok(
                         wheel @ (WheelEvent::LowRes(WheelAxis::Vertical, _)
@@ -229,14 +381,107 @@ impl Pointing {
                         let horizontal = if event.value() == 0 {
                             report_horizontal.unwrap_or(false)
                         } else {
-                            *report_horizontal
-                                .get_or_insert_with(|| self.use_thumb(settings.horizontal_button))
+                            *report_horizontal.get_or_insert_with(|| {
+                                let mut used = false;
+                                for thumb in [HostThumbButton::Back, HostThumbButton::Forward] {
+                                    if redirects_wheel(thumb, settings, buttons) {
+                                        used |= self.use_thumb(Some(thumb));
+                                    }
+                                }
+                                used
+                            })
                         };
-                        self.scroll(event, wheel, hi_res, horizontal, settings, out);
+                        self.scroll(event, wheel, hi_res, horizontal, now, out);
                     }
                     _ => out.extend(forward(event, source, cb)),
                 },
             }
+        }
+        flush_gesture_motion(&mut delta, source, cb);
+        self.step_glide(now, out);
+    }
+
+    fn step_glide(&mut self, now: Instant, out: &mut Vec<InputEvent>) {
+        let units = self.glide.step(now);
+        if units != 0 {
+            self.emit_wheel_units(false, units, out);
+        }
+    }
+
+    fn pointer_motion(
+        &mut self,
+        event: InputEvent,
+        axis: RelativeAxisCode,
+        settings: HostPointerSettings,
+        precision_latched: bool,
+        delta: &mut [i32; 2],
+        out: &mut Vec<InputEvent>,
+    ) {
+        let value = event.value();
+        let slot = usize::from(axis == RelativeAxisCode::REL_Y);
+        if !self.gestures.is_empty() {
+            delta[slot] = delta[slot].saturating_add(value);
+        }
+        let precision =
+            (value != 0 && self.use_thumb(settings.precision_button)) || precision_latched;
+        let (gain, divisor) = settings.motion_ratio(precision);
+        if gain == divisor && self.motion[slot] == 0 {
+            out.push(event);
+        } else {
+            let value = divide_with_carry(i64::from(value) * gain, divisor, &mut self.motion[slot]);
+            push_axis(out, axis, bounded(value));
+        }
+    }
+
+    fn key_edge(
+        &mut self,
+        key: KeyCode,
+        event: InputEvent,
+        settings: HostPointerSettings,
+        source: &EventDevice,
+        cb: &dyn Fn(HookEvent) -> EventDisposition,
+        out: &mut Vec<InputEvent>,
+    ) {
+        if let Some(was_native) = self.recovered.remove(&key) {
+            match event.value() {
+                0 => {
+                    if was_native {
+                        out.push(event);
+                    }
+                    return;
+                }
+                1 => {
+                    // A known new down can already be in the raw batch when
+                    // the recovery ioctl reports this key held.
+                    if was_native {
+                        out.extend([InputEvent::new(EventType::KEY.0, key.0, 0), sync()]);
+                    }
+                }
+                _ => {
+                    self.recovered.insert(key, was_native);
+                    return;
+                }
+            }
+        }
+        let buttons = self
+            .profile
+            .as_ref()
+            .map_or_else(HostMouseButtons::default, |profile| profile.buttons);
+        if let Some(id) = key_to_button(key) {
+            if event.value() == 0 {
+                self.gestures.remove(&id);
+            } else if event.value() == 1 && buttons.mode(id) == ButtonMode::Gesture {
+                self.gestures.insert(id);
+            }
+        }
+        if let Some(thumb) = thumb_for(key) {
+            let mode = buttons.mode(thumb.button_id());
+            let reserve = matches!(mode, ButtonMode::Tap | ButtonMode::WheelHold)
+                && (settings.precision_button == Some(thumb)
+                    || redirects_wheel(thumb, settings, buttons));
+            self.thumb_edge(thumb, event, reserve, source, cb, out);
+        } else {
+            out.extend(forward(event, source, cb));
         }
     }
 
@@ -260,7 +505,7 @@ impl Pointing {
         &mut self,
         button: HostThumbButton,
         event: InputEvent,
-        settings: HostPointerSettings,
+        reserve: bool,
         source: &EventDevice,
         cb: &dyn Fn(HookEvent) -> EventDisposition,
         out: &mut Vec<InputEvent>,
@@ -280,10 +525,7 @@ impl Pointing {
                 Thumb::Used | Thumb::Canceled => {}
             }
         } else if matches!(thumb, Thumb::Up) {
-            if value == 1
-                && (settings.precision_button == Some(button)
-                    || settings.horizontal_button == Some(button))
-            {
+            if value == 1 && reserve {
                 *thumb = Thumb::Pending(event);
             } else {
                 out.extend(forward(event, source, cb));
@@ -297,27 +539,71 @@ impl Pointing {
         wheel: WheelEvent,
         hi_res: bool,
         horizontal: bool,
-        settings: HostPointerSettings,
+        now: Instant,
         out: &mut Vec<InputEvent>,
     ) {
         // Once the wheel can redirect, native detents span two output axes.
         // Derive each axis's coarse counts from its own emitted distance.
-        if settings.horizontal_button.is_none()
+        let buttons = self
+            .profile
+            .as_ref()
+            .map_or_else(HostMouseButtons::default, |profile| profile.buttons);
+        let settings = self
+            .profile
+            .as_ref()
+            .map_or_else(HostPointerSettings::default, |profile| *profile.pointing);
+        let momentum = self
+            .profile
+            .as_ref()
+            .and_then(|profile| profile.momentum)
+            .filter(|_| !horizontal);
+        if momentum.is_none()
+            && ![HostThumbButton::Back, HostThumbButton::Forward]
+                .into_iter()
+                .any(|button| redirects_wheel(button, settings, buttons))
             && !settings.reverse_scroll
             && settings.scroll_speed.percent() == 100
         {
             out.push(event);
             return;
         }
-        let units = match wheel {
-            WheelEvent::HiRes(_, value) => i64::from(value),
-            WheelEvent::LowRes(_, _) if hi_res => return,
-            WheelEvent::LowRes(_, value) => i64::from(value) * i64::from(HIRES_UNITS_PER_TICK),
+        let Some(units) = physical_units(wheel, hi_res) else {
+            return;
         };
-        let gain = i64::from(settings.scroll_speed.percent())
+        let gain = i32::from(settings.scroll_speed.percent())
             * if settings.reverse_scroll { -1 } else { 1 };
+        if let Some(params) = momentum {
+            self.glide
+                .turn(bounded(units), f64::from(gain) / 100.0, params, now);
+        } else if horizontal && units != 0 {
+            self.glide.clear();
+        }
+        let gain = i64::from(gain);
+        let (gain, divisor) = momentum.map_or((gain, 100), |params| {
+            // A resolved per-notch distance is a small whole number in reference pixels.
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "resolved from a u16 and clamped to 16..=52 pixels"
+            )]
+            let distance = params.pixels_per_notch() as i64;
+            (
+                gain * distance,
+                100 * i64::from(
+                    openlogi_core::config::MomentumScrolling::default().pixels_per_notch,
+                ),
+            )
+        });
         let carry = &mut self.wheel[usize::from(horizontal)];
-        let high = bounded(divide_with_carry(units * gain, 100, &mut carry.fraction));
+        let high = bounded(divide_with_carry(
+            units * gain,
+            divisor,
+            &mut carry.fraction,
+        ));
+        self.emit_wheel_units(horizontal, high, out);
+    }
+
+    fn emit_wheel_units(&mut self, horizontal: bool, high: i32, out: &mut Vec<InputEvent>) {
+        let carry = &mut self.wheel[usize::from(horizontal)];
         let low = divide_with_carry(
             i64::from(high),
             i64::from(HIRES_UNITS_PER_TICK),
@@ -332,6 +618,43 @@ impl Pointing {
             push_axis(out, axis.hi_res_code(), high);
         }
         push_axis(out, axis.low_res_code(), bounded(low));
+    }
+}
+
+fn physical_units(wheel: WheelEvent, hi_res: bool) -> Option<i64> {
+    match wheel {
+        WheelEvent::HiRes(_, value) => Some(i64::from(value)),
+        WheelEvent::LowRes(_, _) if hi_res => None,
+        WheelEvent::LowRes(_, value) => Some(i64::from(value) * i64::from(HIRES_UNITS_PER_TICK)),
+    }
+}
+
+fn redirects_wheel(
+    button: HostThumbButton,
+    settings: HostPointerSettings,
+    buttons: HostMouseButtons,
+) -> bool {
+    match buttons.mode(button.button_id()) {
+        ButtonMode::WheelHold => true,
+        ButtonMode::Tap => settings.horizontal_button == Some(button),
+        ButtonMode::Immediate | ButtonMode::Gesture => false,
+    }
+}
+
+/// Keep X and Y from one piece of a report together for diagonal rejection.
+/// A physical button edge separates motion before and after the edge.
+fn flush_gesture_motion(
+    delta: &mut [i32; 2],
+    source: &EventDevice,
+    cb: &dyn Fn(HookEvent) -> EventDisposition,
+) {
+    if *delta != [0; 2]
+        && let Some(identity) = &source.host_mouse
+    {
+        cb(HookEvent::HostMouseMotion {
+            identity: Arc::clone(identity),
+            delta: std::mem::take(delta),
+        });
     }
 }
 

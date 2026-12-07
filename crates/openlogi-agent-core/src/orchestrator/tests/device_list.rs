@@ -201,6 +201,132 @@ fn protoarc_pointing_is_scoped_to_the_mouse_and_invalidates_a_changed_tap() {
 }
 
 #[test]
+fn protoarc_glide_publishes_only_an_explicit_device_preference() {
+    use openlogi_core::config::MomentumScrolling;
+    let (mouse, key) = protoarc_fixture();
+    let identity = mouse.address.identity.clone();
+    let mut config = Config::default();
+    config.app_settings.momentum_scrolling.enabled = true;
+    let mut orch = orchestrator(config.clone());
+    orch.refresh_inventory(&[], &[mouse], false);
+    let published =
+        |orch: &Orchestrator| orch.shared.hook_maps.read().unwrap().host_mice[&identity].momentum;
+    assert_eq!(published(&orch), None);
+    let chosen = MomentumScrolling {
+        enabled: true,
+        glide_ms: 800,
+        ..Default::default()
+    };
+    config.set_device_momentum_scrolling(&key, Some(chosen));
+    orch.reload_config(config.clone());
+    assert_eq!(published(&orch), chosen.resolve());
+    config.set_device_momentum_scrolling(&key, None);
+    orch.reload_config(config);
+    assert_eq!(published(&orch), None);
+}
+
+#[test]
+fn protoarc_publishes_its_own_gesture_ring_and_wheel_bindings() {
+    use openlogi_core::binding::{GestureDirection, WheelHoldBinding};
+    use std::collections::BTreeMap;
+    let (mouse, key) = protoarc_fixture();
+    let identity = mouse.address.identity.clone();
+    let lift = direct_inventory_state(0xb031, Some("fixture-lift"), [0; 4], true);
+    let mut config = Config::default();
+    let bindings = [
+        (
+            ButtonId::Back,
+            Binding::Gesture(BTreeMap::from([
+                (GestureDirection::Click, Action::MouseBack),
+                (GestureDirection::Right, Action::Copy),
+            ])),
+        ),
+        (
+            ButtonId::MiddleClick,
+            Binding::Single(Action::ShowActionsRing),
+        ),
+        (
+            ButtonId::Forward,
+            Binding::WheelHold(WheelHoldBinding::horizontal_scroll(Action::Paste)),
+        ),
+    ];
+    for (id, binding) in &bindings {
+        config.set_binding(&key, *id, binding.clone());
+    }
+    config.set_per_app_binding(&key, "editor", ButtonId::Forward, Some(Action::Undo));
+    config.set_selected_device(Some("serial:fixture-lift".to_owned()));
+    let mut orch = orchestrator(config);
+    orch.refresh_inventory(&[lift], &[mouse], false);
+    {
+        let hooks = orch.shared.hook_maps.read().unwrap();
+        let host = &hooks.host_mice[identity.as_str()];
+        for (id, binding) in bindings {
+            assert_eq!(host.bindings.get(&id), Some(&binding));
+        }
+    }
+    orch.set_current_app(Some(ForegroundApp::unnamed("editor".to_owned())));
+    assert_eq!(
+        orch.shared.hook_maps.read().unwrap().host_mice[identity.as_str()]
+            .bindings
+            .get(&ButtonId::Forward),
+        Some(&Binding::Single(Action::Undo))
+    );
+}
+
+#[test]
+fn protoarc_ring_snapshots_only_actions_its_physical_mouse_can_run() {
+    use openlogi_core::binding::{ActionRingSlot, RingAction};
+    let (mouse, key) = protoarc_fixture();
+    let lift = direct_inventory_state(0xb031, Some("fixture-lift"), [0; 4], true);
+    let mut config = Config::default();
+    let layout = &mut config
+        .devices
+        .entry(key.clone())
+        .or_default()
+        .action_ring
+        .default;
+    layout.slots.clear();
+    for (slot, action) in [
+        (ActionRingSlot::Top, Action::Copy),
+        (ActionRingSlot::Left, Action::ToggleSmartShift),
+        (
+            ActionRingSlot::Right,
+            Action::HoldShortcut("Ctrl+X".parse().unwrap()),
+        ),
+        (ActionRingSlot::Bottom, Action::NextDpiPreset),
+    ] {
+        layout.set_action(slot, Some(RingAction::new(action).unwrap()));
+    }
+    config.set_selected_device(Some("serial:fixture-lift".into()));
+    let mut orch = orchestrator(config.clone());
+    orch.refresh_inventory(&[lift], &[mouse], false);
+    let ring = orch.action_ring_session(Some(&key)).unwrap();
+    assert_eq!(ring.device_key, key);
+    assert_eq!(ring.haptic_route, None);
+    assert_eq!(
+        ring.layout.slots.keys().copied().collect::<Vec<_>>(),
+        [ActionRingSlot::Top]
+    );
+    config
+        .devices
+        .get_mut(&key)
+        .unwrap()
+        .host_pointer
+        .calibration = Some(openlogi_core::config::HostCalibration {
+        sensor_dpi: 1600.try_into().unwrap(),
+        effective_dpi: 800.try_into().unwrap(),
+        preset_index: None,
+    });
+    orch.reload_config(config);
+    let ring = orch.action_ring_session(Some(&key)).unwrap();
+    assert_eq!(ring.layout.slots.len(), 2);
+    assert_eq!(
+        ring.layout.slots[&ActionRingSlot::Bottom].action(),
+        &Action::NextDpiPreset
+    );
+}
+
+#[test]
 fn protoarc_profiles_follow_the_mouse_across_selection_disable_and_reconnect() {
     let (mut mouse, key) = protoarc_fixture();
     let identity = mouse.address.identity.clone();
@@ -493,4 +619,112 @@ fn a_link_removed_after_the_keyboard_left_is_still_cleared() {
     orchestrator.refresh_inventory(std::slice::from_ref(&mouse_inventory), &[], false);
     orchestrator.reload_config(Config::default());
     assert_eq!(orchestrator.follower_cookies().held_for(mouse), [byte]);
+}
+
+#[test]
+fn protoarc_shift_and_presets_stay_on_the_physical_source_and_only_presets_persist() {
+    use openlogi_core::config::{HostPreset, HostSensorDpi};
+
+    let (mouse, key) = protoarc_fixture();
+    let lift_key = "serial:fixture-lift";
+    let lift = direct_inventory_state(0xb031, Some("fixture-lift"), [0; 4], true);
+    let mut config = Config::default();
+    config.set_selected_device(Some(lift_key.into()));
+    config.set_dpi_presets(&key, vec![Dpi::new(800), Dpi::new(1600), Dpi::new(3000)]);
+    config
+        .devices
+        .get_mut(&key)
+        .unwrap()
+        .host_pointer
+        .set_sensor_dpi(Some(HostSensorDpi::try_from(1600).unwrap()));
+    let mut orch = orchestrator(config.clone());
+    orch.refresh_inventory(&[lift], &[mouse], false);
+    assert!(
+        orch.shared
+            .dpi_cycle
+            .read()
+            .unwrap()
+            .host_keys
+            .contains(&key)
+    );
+    assert!(
+        !orch
+            .shared
+            .dpi_cycle
+            .read()
+            .unwrap()
+            .host_keys
+            .contains(lift_key)
+    );
+    let level = |orch: &Orchestrator| {
+        orch.effective_host_pointer(&key)
+            .calibration
+            .unwrap()
+            .effective_dpi
+            .into_inner()
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join(openlogi_core::paths::CONFIG_FILE);
+    config.save_to_path(&path).unwrap();
+    let (_, file) = openlogi_core::config::ConfigFile::load_from_path(&path).unwrap();
+    orch.observable.set_config_revision(file.revision());
+    orch.toggle_host_precision(&key);
+    assert!(orch.host_precision_latches.contains(&key));
+    orch.toggle_host_precision(&key);
+    assert!(orch.host_precision_latches.is_empty());
+    orch.toggle_host_precision(&key);
+    orch.hold_host_dpi_shift(&key, true);
+    assert_eq!(level(&orch), 800);
+    assert!(
+        super::super::host_sensitivity::save_preset(&path, lift_key, HostPreset::Next)
+            .unwrap()
+            .is_none()
+    );
+    let saved = super::super::host_sensitivity::save_preset(&path, &key, HostPreset::Next)
+        .unwrap()
+        .unwrap();
+    let (latest, file) = openlogi_core::config::ConfigFile::load_from_path(&path).unwrap();
+    saved.publish(&mut orch, latest, file.revision());
+    assert_eq!(level(&orch), 800);
+    assert!(orch.host_precision_latches.is_empty());
+    orch.hold_host_dpi_shift(&key, false);
+    assert_eq!(level(&orch), 3000);
+    let saved = Config::load_from_path(&path).unwrap();
+    assert_eq!(
+        saved.devices[&key]
+            .host_pointer
+            .calibration
+            .unwrap()
+            .effective_dpi
+            .into_inner(),
+        3000
+    );
+    assert_eq!(saved.selected_device(), Some(lift_key));
+
+    // Re-selecting the same preset exits precision without rewriting the file.
+    orch.toggle_host_precision(&key);
+    let selection = super::super::host_sensitivity::save_preset(&path, &key, HostPreset::Index(2))
+        .unwrap()
+        .unwrap();
+    let (latest, unchanged) = openlogi_core::config::ConfigFile::load_from_path(&path).unwrap();
+    assert_eq!(unchanged.revision(), file.revision());
+    selection.publish(&mut orch, latest, unchanged.revision());
+    assert!(orch.host_precision_latches.is_empty());
+
+    // A second writer can edit the Lift between saving and publishing. The
+    // GUI and the agent must both adopt that newer revision.
+    let selection = super::super::host_sensitivity::save_preset(&path, &key, HostPreset::Index(0))
+        .unwrap()
+        .unwrap();
+    let mut other = openlogi_core::config::ConfigEdit::load(&path).unwrap();
+    other.config_mut().set_device_enabled(lift_key, false);
+    other.commit().unwrap();
+    let (latest, newest) = openlogi_core::config::ConfigFile::load_from_path(&path).unwrap();
+    selection.publish(&mut orch, latest, newest.revision());
+    assert!(!orch.config.device_enabled(lift_key));
+    assert_eq!(level(&orch), 800);
+    assert_eq!(
+        orch.observable.read(|snapshot| snapshot.config_revision),
+        newest.revision()
+    );
 }

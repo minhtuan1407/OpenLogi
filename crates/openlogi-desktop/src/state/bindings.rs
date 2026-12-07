@@ -419,6 +419,12 @@ impl AppState {
                 config.set_binding(&key, button, binding);
             }
         });
+        if self
+            .current_record()
+            .is_some_and(DeviceRecord::is_host_mouse)
+        {
+            self.refresh_binding_projections();
+        }
         // The agent owns the hook; have it rebuild its live map from config.
         self.persist_and_reload("binding");
         events
@@ -636,11 +642,38 @@ impl AppState {
         gesture_maps_for(&self.config, Some(key))
     }
 
+    /// Direct preset choices for the calibrated host mouse's action menus.
+    pub(crate) fn host_preset_actions(&self) -> Vec<Action> {
+        if self
+            .current_host_pointer()
+            .is_none_or(|(_, settings)| settings.calibration.is_none())
+        {
+            return Vec::new();
+        }
+        let presets = openlogi_core::config::host_dpi_presets(&self.dpi_presets());
+        (0..presets.len())
+            .filter_map(|index| u8::try_from(index).ok())
+            .map(Action::SetDpiPreset)
+            .collect()
+    }
+
     /// How many gesture directions the active device has bound, across every
     /// gesture-mode button. Device-level like [`Self::device_gesture_maps`].
     #[must_use]
     pub fn device_gesture_binding_count(&self) -> usize {
-        self.device_gesture_maps().values().map(BTreeMap::len).sum()
+        let maps = self.device_gesture_maps();
+        if let Some(layout) = self
+            .current_record()
+            .filter(|record| record.is_host_mouse())
+            .and_then(DeviceRecord::button_layout)
+        {
+            return layout
+                .remappable()
+                .filter_map(|id| maps.get(&id))
+                .map(BTreeMap::len)
+                .sum();
+        }
+        maps.values().map(BTreeMap::len).sum()
     }
 
     /// The gesture menus the panel offers: [`Self::device_gesture_maps`], or
@@ -712,7 +745,7 @@ impl AppState {
     /// agent to rebuild, and refreshes the projections the UI reads.
     pub fn commit_wheel_hold(&mut self, button: ButtonId, enabled: bool) -> StateEvents {
         let events = self.for_current_device(StateEvent::BindingsChanged);
-        if !button.supports_wheel_hold() {
+        if (enabled && self.host_hold_blocked(button)) || !button.supports_wheel_hold() {
             debug!(?button, "wheel-hold is not supported for this control");
             return events;
         }
@@ -721,8 +754,7 @@ impl AppState {
         if enabled
             && !self
                 .current_record()
-                .and_then(|record| record.capabilities)
-                .is_some_and(|caps| caps.virtual_thumbwheel)
+                .is_some_and(DeviceRecord::supports_wheel_hold)
         {
             debug!("wheel-hold requires measured raw-wheel support");
             return events;
@@ -750,6 +782,39 @@ impl AppState {
         self.refresh_binding_projections();
         self.persist_and_reload("wheel-hold change");
         events
+    }
+
+    /// Set the two device-wide wheel holds together from the host Pointer tab.
+    pub(crate) fn commit_host_wheel_holds(
+        &mut self,
+        key: &DeviceKey,
+        held: [bool; 2],
+    ) -> StateEvents {
+        if self
+            .current_host_pointer()
+            .is_none_or(|(selected, _)| &selected != key)
+        {
+            return StateEvents::none();
+        }
+        let buttons = [ButtonId::Back, ButtonId::Forward];
+        if buttons
+            .iter()
+            .zip(held)
+            .any(|(button, wanted)| wanted && self.host_hold_blocked(*button))
+        {
+            return StateEvents::none();
+        }
+        if buttons.map(|button| self.config.is_wheel_hold(key.as_str(), button)) == held {
+            return StateEvents::none();
+        }
+        self.config.edit(|config| {
+            for (button, enabled) in buttons.into_iter().zip(held) {
+                config.set_wheel_hold(key.as_str(), button, enabled);
+            }
+        });
+        self.refresh_binding_projections();
+        self.persist_and_reload("wheel-hold change");
+        StateEvent::BindingsChanged(key.clone()).into()
     }
 
     /// Update one direction of `button`'s gesture binding in memory, on disk,

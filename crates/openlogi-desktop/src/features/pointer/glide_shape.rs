@@ -212,24 +212,23 @@ fn tile(
                     .child(shape_hint(shape)),
             ),
     )
-    .on_click(move |_, _, cx| commit(cx, scope, |m| m.glide_shape = shape))
+    .on_click(move |_, _, cx| commit(cx, &scope, |m| m.glide_shape = shape))
 }
 
 /// The picker: its label and `current` shape, what it does, and the tiles
 /// drawn under `params`, laid out like the slider rows around it. A tile
 /// commits its shape to `scope`'s settings.
 pub(super) fn glide_shape_picker(
-    scope: MomentumScope,
+    scope: &MomentumScope,
     current: GlideShape,
     params: &MomentumParams,
     pal: Palette,
 ) -> impl IntoElement {
     SliderRow::new(
         tr!("pointer.momentum_glide_shape"),
-        h_flex()
-            .gap_3()
-            .items_stretch()
-            .children(GlideShape::ALL.map(|shape| tile(scope, shape, current, params, pal))),
+        h_flex().gap_3().items_stretch().children(
+            GlideShape::ALL.map(|shape| tile(scope.clone(), shape, current, params, pal)),
+        ),
     )
     .value(shape_name(current), GlideShape::ALL.map(shape_name))
     .description(tr!("pointer.momentum_glide_shape_description"))

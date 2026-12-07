@@ -88,6 +88,12 @@ animate_desktop_switch_description = "Vorig bureaublad en Volgend bureaublad sch
 openlogi = "OpenLogi"
 
 [device]
+host_channels = "Verbindingskanalen"
+host_channels_help = "Wissel van kanaal met de knop aan de onderkant van de muis. De namen worden op deze computer opgeslagen."
+host_channel_receiver = "2,4GHz-ontvanger"
+host_channel_bluetooth = "Bluetooth %{number}"
+host_channel_label = "Naam voor %{channel}"
+host_channel_label_help = "Laat het veld leeg om de naam te verwijderen."
 no_devices_connected = "Geen apparaat verbonden"
 devices = "Apparaten"
 device_count_plural = "%{count} apparaten"
@@ -248,6 +254,14 @@ select_device_button_description = "Selecteer een knop op het apparaat om de fun
 remove_profile_description = "Hiermee verwijder je de eigen knoptoewijzingen in dit profiel. Standaardtoewijzingen blijven behouden."
 
 [pointer]
+host_hold_conflict = "Een gebaar, lang indrukken, de actiering of een actie waarbij je de knop ingedrukt houdt, gebruikt de knop vanaf het indrukken tot het loslaten. Kies onder Knoppen een actie voor kort indrukken om de knop hier te gebruiken."
+host_momentum = "Doorschuiven na snel scrollen"
+host_momentum_description = "Draai het muiswiel een paar keer snel om door te blijven scrollen. Draai opnieuw of druk op een muisknop om te stoppen."
+host_both_buttons = "Beide"
+host_sensor_dpi = "Fysieke DPI-instelling"
+host_sensor_dpi_help = "Tel na het indrukken van de DPI-knop hoe vaak het rode lampje knippert. Eén keer betekent 1000, twee keer 1600 en drie keer 2400."
+host_effective_dpi = "Effectieve DPI"
+host_effective_dpi_help = "OpenLogi schaalt de aanwijzerbeweging op deze computer. De DPI-knop op de muis bepaalt nog steeds de gevoeligheid van de sensor."
 host_scroll_speed = "Scrollsnelheid"
 host_precision_speed = "Snelheid in precisiemodus"
 host_precision_button = "Precisiemodus"

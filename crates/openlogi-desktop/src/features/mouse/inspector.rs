@@ -245,6 +245,7 @@ fn button_inspector(
             overridden,
             picker.view,
             pal,
+            cx,
         ))
         .when(overridden, |panel| {
             let observer = picker.view.clone();
@@ -267,18 +268,25 @@ fn button_inspector(
             let unavailable = button == ButtonId::DpiToggle && !data.dpi_gestures;
             panel
                 .child(
-                    control_button("inspector-use-gestures")
+                    div()
                         .w_full()
-                        .icon(Icon::empty().path(GESTURE_BUTTON_ICON))
-                        .label(tr!("actions.use_gestures"))
-                        .disabled(unavailable)
-                        .on_click(move |_, _, cx| {
-                            AppState::apply(cx, |state| state.commit_gesture_mode(button, true));
-                            observer.update(cx, |view, cx| {
-                                view.select_gesture_direction(GestureDirection::Click);
-                                cx.notify();
-                            });
-                        }),
+                        .debug_selector(|| "inspector-gesture-control".into())
+                        .child(
+                            control_button("inspector-use-gestures")
+                                .w_full()
+                                .icon(Icon::empty().path(GESTURE_BUTTON_ICON))
+                                .label(tr!("actions.use_gestures"))
+                                .disabled(unavailable)
+                                .on_click(move |_, _, cx| {
+                                    AppState::apply(cx, |state| {
+                                        state.commit_gesture_mode(button, true)
+                                    });
+                                    observer.update(cx, |view, cx| {
+                                        view.select_gesture_direction(GestureDirection::Click);
+                                        cx.notify();
+                                    });
+                                }),
+                        ),
                 )
                 .when(unavailable, |panel| {
                     panel.child(
@@ -337,11 +345,12 @@ fn wheel_hold_section(
     overridden: bool,
     view: &Entity<MouseModelView>,
     pal: Palette,
+    cx: &gpui::App,
 ) -> Option<gpui::AnyElement> {
     let enabled = data.wheel_hold.contains(&button);
     match data.editing_app {
         None if button.supports_wheel_hold() && (data.virtual_thumbwheel || enabled) => {
-            Some(wheel_hold_row(button, enabled, view, pal).into_any_element())
+            Some(wheel_hold_row(button, enabled, view, pal, cx).into_any_element())
         }
         Some(app) if enabled && !overridden => Some(
             div()
@@ -371,15 +380,22 @@ fn wheel_hold_row(
     enabled: bool,
     view: &Entity<MouseModelView>,
     pal: Palette,
+    cx: &gpui::App,
 ) -> impl IntoElement {
     let observer = view.clone();
+    let blocked = AppState::try_read(cx).is_some_and(|state| state.host_hold_blocked(button));
     toggle_row(
         "inspector-wheel-hold-row",
         pal,
         tr!("actions.hold_to_scroll_sideways"),
-        tr!("actions.hold_to_scroll_sideways_description"),
+        if blocked {
+            tr!("pointer.host_hold_conflict")
+        } else {
+            tr!("actions.hold_to_scroll_sideways_description")
+        },
         Toggle::new("inspector-wheel-hold-toggle")
-            .selected(enabled)
+            .selected(enabled && !blocked)
+            .disabled(blocked)
             .on_change(move |enabled, _window, cx| {
                 AppState::apply(cx, |state| state.commit_wheel_hold(button, *enabled));
                 if *enabled {
@@ -464,6 +480,12 @@ fn gesture_inspector(
 ) -> gpui::Div {
     // Gesture mode never holds the wheel, so the switch here is off and only
     // turning it on is useful, which needs measured raw wheel.
+    let extra = data
+        .extra_actions
+        .iter()
+        .filter(|action| !action.is_held())
+        .cloned()
+        .collect::<Vec<_>>();
     let offer_wheel_hold = button.supports_wheel_hold() && data.virtual_thumbwheel;
     let current = gesture_action(gesture_map, button, direction);
     let observer = picker.view.clone();
@@ -494,7 +516,7 @@ fn gesture_inspector(
         ))
         .child(current_action_card(&current, picker, pal))
         .when(offer_wheel_hold, |panel| {
-            panel.child(wheel_hold_row(button, false, picker.view, pal))
+            panel.child(wheel_hold_row(button, false, picker.view, pal, cx))
         })
         .child(
             control_button("inspector-single-action")
@@ -518,7 +540,7 @@ fn gesture_inspector(
                 Some(&current),
                 picker,
                 ActionOffer {
-                    extra: &[],
+                    extra: &extra,
                     hidden: data.hidden_actions,
                 },
                 Release::Delivered,

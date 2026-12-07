@@ -122,7 +122,12 @@ impl DetailTab {
     /// [`Capabilities`]: openlogi_core::device::Capabilities
     fn tabs_for(record: &DeviceRecord) -> Vec<Self> {
         if record.is_host_mouse() {
-            return vec![Self::Buttons, Self::Pointer, Self::Device];
+            return vec![
+                Self::Buttons,
+                Self::ActionsRing,
+                Self::Pointer,
+                Self::Device,
+            ];
         }
         let caps = record.capabilities_or_presumed();
         // Buttons panel is a mouse-model silhouette — only for pointer devices.

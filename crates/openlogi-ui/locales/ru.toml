@@ -88,6 +88,12 @@ animate_desktop_switch_description = "«Предыдущий рабочий ст
 openlogi = "OpenLogi"
 
 [device]
+host_channels = "Каналы подключения"
+host_channels_help = "Каналы переключаются кнопкой на нижней стороне мыши. Названия сохраняются на этом компьютере."
+host_channel_receiver = "Приёмник 2,4 ГГц"
+host_channel_bluetooth = "Bluetooth %{number}"
+host_channel_label = "Название канала %{channel}"
+host_channel_label_help = "Оставьте поле пустым, чтобы удалить название."
 no_devices_connected = "Устройство не подключено"
 devices = "Устройства"
 device_count_plural = "%{count}"
@@ -248,6 +254,14 @@ select_device_button_description = "Выберите кнопку на устр�
 remove_profile_description = "Пользовательские привязки кнопок в этом профиле будут удалены. Стандартные привязки не изменятся."
 
 [pointer]
+host_hold_conflict = "Для жеста, долгого нажатия, кольца действий или действия при удержании нужна кнопка с момента нажатия до отпускания. Чтобы использовать её здесь, в разделе «Кнопки» выберите действие для короткого нажатия."
+host_momentum = "Инерционная прокрутка после быстрого вращения"
+host_momentum_description = "Быстро прокрутите колёсико несколько раз, чтобы прокрутка продолжилась по инерции. Чтобы остановить её, снова прокрутите колёсико или нажмите кнопку мыши."
+host_both_buttons = "Обе"
+host_sensor_dpi = "Аппаратная настройка DPI"
+host_sensor_dpi_help = "Нажмите кнопку DPI на мыши и сосчитайте красные вспышки. Одна означает 1000, две — 1600, три — 2400."
+host_effective_dpi = "Эффективное значение DPI"
+host_effective_dpi_help = "OpenLogi масштабирует движение указателя на этом компьютере. Чувствительность сенсора по-прежнему задаёт кнопка DPI на мыши."
 host_scroll_speed = "Скорость прокрутки"
 host_precision_speed = "Скорость в точном режиме"
 host_precision_button = "Точный режим"
