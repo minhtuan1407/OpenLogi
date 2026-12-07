@@ -1,5 +1,5 @@
 # OpenLogi configuration example. Copy only the sections you need.
-schema_version = 11
+schema_version = 12
 selected_device = "receiver:aabbccdd:slot:1"
 
 [app_settings]
@@ -179,6 +179,15 @@ hires_wheel = false
 # here falls through to the device-level value above.
 [devices."unit:6be9d300".links."direct:046d:c08d".overrides]
 dpi = 800
+
+# Linux Bluetooth ProtoArc EM11 NL: copy under the mouse's own device key.
+[devices."serial:protoarc-example".host_pointer]
+pointer_speed = 100
+scroll_speed = 100
+reverse_scroll = false
+precision_speed = 50
+precision_button = "forward"
+horizontal_button = "back"
 
 # Global function-key remapping, independent of a device.
 [keyboard.bindings]

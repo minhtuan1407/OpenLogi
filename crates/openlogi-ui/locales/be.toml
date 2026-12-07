@@ -248,6 +248,13 @@ select_device_button_description = "Выберыце кнопку на прыл�
 remove_profile_description = "Гэта выдаляе карыстальніцкія прывязкі кнопак у гэтым профілі. Прадвызначаныя прывязкі застаюцца ў сіле."
 
 [pointer]
+host_scroll_speed = "Хуткасць пракруткі"
+host_precision_speed = "Хуткасць у дакладным рэжыме"
+host_precision_button = "Дакладны рэжым"
+host_precision_help = "Утрымлівайце кнопку і рухайце мыш для больш дакладнага кіравання. Кароткі націск выконвае звычайнае дзеянне."
+host_precision_relative = "Працэнт ад звычайнай хуткасці ўказальніка, пакуль кнопка націснута."
+host_horizontal_button = "Гарызантальная пракрутка"
+host_horizontal_help = "Утрымлівайце кнопку і круціце кола для пракруткі ўбок. Кароткі націск выконвае звычайнае дзеянне."
 mouse_button_profiles = "Профілі кнопак мышы"
 mouse_profile_pointer = "Указальнік мышы"
 mouse_profile_focused = "Праграма ў фокусе"

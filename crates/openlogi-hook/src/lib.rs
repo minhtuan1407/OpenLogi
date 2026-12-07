@@ -582,6 +582,25 @@ impl Hook {
         Backend::start(cb).map(|inner| Self { inner: Some(inner) })
     }
 
+    /// Start the hook with a nonblocking lookup of a physical host mouse’s
+    /// pointing settings. Linux samples it once per evdev report. Reuse the
+    /// same allocation while its effective settings and tap bindings agree;
+    /// replacing it cancels a thumb tap still pending under the old profile.
+    /// Return `None` when the source has no active profile. During a
+    /// concurrent update, keep the last complete snapshot for this source.
+    pub fn start_with_host_pointer(
+        cb: impl Fn(HookEvent) -> EventDisposition + Send + Sync + 'static,
+        pointing: impl Fn(&str) -> Option<Arc<openlogi_core::config::HostPointerSettings>>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Result<Self, HookError> {
+        std::cfg_select! {
+            target_os = "linux" => linux::start_with_host_pointer(cb, pointing).map(|inner| Self { inner: Some(inner) }),
+            _ => { drop(pointing); Self::start(cb) },
+        }
+    }
+
     /// Stop the hook and release OS resources.
     ///
     /// Signals background threads to exit and blocks until they join. Calling

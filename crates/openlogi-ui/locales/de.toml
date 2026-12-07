@@ -248,6 +248,13 @@ select_device_button_description = "Wähle eine Taste am Gerät aus, um ihre Fun
 remove_profile_description = "Dadurch werden die eigenen Tastenzuweisungen dieses Profils gelöscht. Standardzuweisungen bleiben erhalten."
 
 [pointer]
+host_scroll_speed = "Scrollgeschwindigkeit"
+host_precision_speed = "Geschwindigkeit im Präzisionsmodus"
+host_precision_button = "Präzisionsmodus"
+host_precision_help = "Halte die Taste gedrückt und bewege die Maus für eine feinere Steuerung. Ein kurzer Klick löst die gewohnte Aktion aus."
+host_precision_relative = "Anteil der normalen Zeigergeschwindigkeit bei gedrückter Taste."
+host_horizontal_button = "Horizontal scrollen"
+host_horizontal_help = "Halte die Taste gedrückt und drehe das Mausrad, um seitlich zu scrollen. Ein kurzer Klick löst die gewohnte Aktion aus."
 mouse_button_profiles = "Maustastenprofile"
 mouse_profile_pointer = "Mauszeiger"
 mouse_profile_focused = "Fokussierte Anwendung"

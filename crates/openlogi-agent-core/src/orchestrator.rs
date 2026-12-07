@@ -1158,14 +1158,27 @@ impl Orchestrator {
             });
             maps.host_mice.insert(
                 identity.to_owned(),
-                HostMouseBindings {
+                Arc::new(HostMouseBindings {
+                    pointing: Arc::new(
+                        self.config
+                            .devices
+                            .get(key)
+                            .map_or_else(Default::default, |config| config.host_pointer),
+                    ),
                     bindings,
                     pointer: self.pointer_selection(Some(key), app, target),
-                },
+                }),
             );
         }
         match self.shared.hook_maps.write() {
             Ok(mut current) => {
+                for (identity, mouse) in &mut maps.host_mice {
+                    if let Some(old) = current.host_mice.get(identity)
+                        && *mouse == *old
+                    {
+                        *mouse = Arc::clone(old);
+                    }
+                }
                 maps.shift_held = std::mem::take(&mut current.shift_held);
                 maps.diverted_buttons = std::mem::take(&mut current.diverted_buttons);
                 *current = maps;

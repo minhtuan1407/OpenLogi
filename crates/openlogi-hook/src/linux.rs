@@ -64,11 +64,11 @@ use foreground::{FRONTMOST, X11Source};
 pub(crate) use foreground::{
     ForegroundApplicationObserver, watch_frontmost_application_activations,
 };
-use wheel::{PassThroughWheel, WheelEvent};
+use wheel::PassThroughWheel;
 
 /// Hi-res scroll resolution: 120 units per standard wheel tick, matching the
 /// Linux kernel's `REL_WHEEL_HI_RES` convention and Windows HID semantics.
-const HIRES_UNITS_PER_TICK: f32 = 120.0;
+const HIRES_UNITS_PER_TICK: i32 = 120;
 
 pub(crate) struct HookInner(supervisor::Running);
 
@@ -76,13 +76,35 @@ pub(crate) struct HookInner(supervisor::Running);
 /// pass-through events through a `uinput` device.
 pub(crate) struct Backend;
 
+type PointingLookup =
+    dyn Fn(&str) -> Option<Arc<openlogi_core::config::HostPointerSettings>> + Send + Sync;
+
+struct Callbacks {
+    event: Box<dyn Fn(HookEvent) -> EventDisposition + Send + Sync>,
+    pointing: Box<PointingLookup>,
+}
+
+pub(super) fn start_with_host_pointer(
+    cb: impl Fn(HookEvent) -> EventDisposition + Send + Sync + 'static,
+    pointing: impl Fn(&str) -> Option<Arc<openlogi_core::config::HostPointerSettings>>
+    + Send
+    + Sync
+    + 'static,
+) -> Result<HookInner, HookError> {
+    supervisor::start(Arc::new(Callbacks {
+        event: Box::new(cb),
+        pointing: Box::new(pointing),
+    }))
+    .map(HookInner)
+}
+
 impl HookBackend for Backend {
     type Running = HookInner;
 
     fn start(
         cb: impl Fn(HookEvent) -> EventDisposition + Send + Sync + 'static,
     ) -> Result<HookInner, HookError> {
-        supervisor::start(Arc::new(cb)).map(HookInner)
+        start_with_host_pointer(cb, |_| None)
     }
 
     fn stop(inner: HookInner) {
@@ -234,7 +256,14 @@ fn is_hookable_mouse(
     !touches && !props.contains(PropType::POINTING_STICK)
 }
 
-fn build_virtual_device(device: &Device) -> io::Result<evdev::uinput::VirtualDevice> {
+fn has_hi_res_wheel(axes: &AttributeSetRef<RelativeAxisCode>) -> bool {
+    axes.contains(RelativeAxisCode::REL_WHEEL_HI_RES)
+}
+
+fn build_virtual_device(
+    device: &Device,
+    source: &EventDevice,
+) -> io::Result<evdev::uinput::VirtualDevice> {
     // Mirror the physical device's bus/vendor/product/version rather than
     // uinput's default sample ID (0x1234/0x5678): libinput and desktop
     // environments key per-device settings — pointer acceleration, scroll
@@ -252,7 +281,11 @@ fn build_virtual_device(device: &Device) -> io::Result<evdev::uinput::VirtualDev
     };
 
     let builder = if let Some(axes) = device.supported_relative_axes() {
-        builder.with_relative_axes(axes)?
+        if source.host_mouse.is_some() {
+            builder.with_relative_axes(&host_mouse::output_axes(axes))?
+        } else {
+            builder.with_relative_axes(axes)?
+        }
     } else {
         builder
     };
@@ -537,7 +570,7 @@ fn device_thread(
     mut device: Device,
     source: EventDevice,
     mut virtual_device: VirtualDevice,
-    cb: Arc<dyn Fn(HookEvent) -> EventDisposition + Send + Sync>,
+    callbacks: Arc<Callbacks>,
     stop: Arc<AtomicBool>,
     stop_rx: OwnedFd,
 ) {
@@ -554,8 +587,13 @@ fn device_thread(
 
     let hires_scroll = device
         .supported_relative_axes()
-        .is_some_and(|axes| axes.contains(RelativeAxisCode::REL_WHEEL_HI_RES));
+        .is_some_and(has_hi_res_wheel);
 
+    let cb = &*callbacks.event;
+    let mut host_reader = source
+        .host_mouse
+        .as_ref()
+        .map(|_| host_mouse::Reader::new(hires_scroll));
     let device_fd = device.as_raw_fd();
     let stop_fd = stop_rx.as_raw_fd();
     // Events that will be re-injected at the next SYN_REPORT.
@@ -579,7 +617,7 @@ fn device_thread(
             Wake::Readable => {}
             Wake::Deadline => {
                 // A held button change is due, and no report came to carry it.
-                deliver_buttons(buttons.expire(Instant::now()), &source, &*cb, &mut pending);
+                deliver_buttons(buttons.expire(Instant::now()), &source, cb, &mut pending);
                 if emit_report(&mut virtual_device, &mut pending, &path).is_break() {
                     break;
                 }
@@ -599,43 +637,33 @@ fn device_thread(
         let (read_at, wall_at) = (Instant::now(), SystemTime::now());
 
         for event in events {
-            if let EventSummary::Synchronization(..) = event.destructure() {
-                if source.host_mouse.is_none() {
-                    let now = report_time(read_at, wall_at, event.timestamp());
-                    deliver_buttons(buttons.end_report(now), &source, &*cb, &mut pending);
-                    let inverted = report_inverted
-                        .take()
-                        .unwrap_or_else(crate::scroll_inversion);
-                    wheel.end_report(&mut pending, inverted);
+            if let Some(reader) = &mut host_reader {
+                if reader
+                    .event(event, &source, &callbacks, |output| {
+                        emit_report(&mut virtual_device, output, &path)
+                    })
+                    .is_break()
+                {
+                    break 'read;
                 }
-                // emit() appends SYN_REPORT; flush the physical report exactly once.
+                continue;
+            }
+            if let EventSummary::Synchronization(..) = event.destructure() {
+                let now = report_time(read_at, wall_at, event.timestamp());
+                deliver_buttons(buttons.end_report(now), &source, cb, &mut pending);
+                let inverted = report_inverted
+                    .take()
+                    .unwrap_or_else(crate::scroll_inversion);
+                wheel.end_report(&mut pending, inverted);
                 if emit_report(&mut virtual_device, &mut pending, &path).is_break() {
                     break 'read;
                 }
-            } else if source.host_mouse.is_some() {
-                pending.extend(host_mouse::forward(event, &source, &*cb));
             } else if let Ok(change) = ButtonChange::try_from(event) {
                 // Debounced with the rest of its report, when the report ends.
                 buttons.changed(change);
             } else {
-                let wheel_event = WheelEvent::try_from(event).ok().filter(|_| hires_scroll);
-                let mut released = None;
-                let event = match wheel_event {
-                    Some(WheelEvent::LowRes(axis, value)) => {
-                        // Redundant for the callback. It goes out with the
-                        // hi-res movement on its axis, or not at all.
-                        wheel.low_res(axis, value);
-                        continue;
-                    }
-                    Some(WheelEvent::HiRes(axis, value)) => {
-                        let Some(event) = wheel.hi_res(axis, value, event.timestamp()) else {
-                            // Held back while the wheel is at rest.
-                            continue;
-                        };
-                        released = Some(axis);
-                        event
-                    }
-                    None => event,
+                let Some((event, released)) = wheel.filter_hires(event, hires_scroll) else {
+                    continue;
                 };
                 let is_vertical_wheel = matches!(
                     event.destructure(),
@@ -647,7 +675,7 @@ fn device_thread(
                 );
                 let invert = is_vertical_wheel
                     && *report_inverted.get_or_insert_with(crate::scroll_inversion);
-                if let Some(forwarded) = dispatch(event, hires_scroll, invert, &source, &*cb) {
+                if let Some(forwarded) = dispatch(event, hires_scroll, invert, &source, cb) {
                     if let Some(axis) = released {
                         wheel.forwarded(axis);
                     }
@@ -663,7 +691,7 @@ fn device_thread(
     // and the thread stops either way, so an emit failure only adds to the log.
     if let Some(change) = buttons.release_held(Instant::now()) {
         pending.clear();
-        deliver_buttons([change], &source, &*cb, &mut pending);
+        deliver_buttons([change], &source, cb, &mut pending);
         let _ = emit_report(&mut virtual_device, &mut pending, &path);
     }
     cb(HookEvent::MouseReaderStopped);

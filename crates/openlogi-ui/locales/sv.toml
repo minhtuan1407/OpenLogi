@@ -248,6 +248,13 @@ select_device_button_description = "Välj en knapp på enheten för att ändra d
 remove_profile_description = "Detta tar bort profilens anpassade knappbindningar. Standardbindningar påverkas inte."
 
 [pointer]
+host_scroll_speed = "Rullningshastighet"
+host_precision_speed = "Hastighet i precisionsläge"
+host_precision_button = "Precisionsläge"
+host_precision_help = "Håll knappen nedtryckt och flytta musen för finare kontroll. Ett kort tryck utför den vanliga åtgärden."
+host_precision_relative = "Procent av den vanliga pekarhastigheten när knappen hålls nedtryckt."
+host_horizontal_button = "Vågrät rullning"
+host_horizontal_help = "Håll knappen nedtryckt och vrid hjulet för att rulla i sidled. Ett kort tryck utför den vanliga åtgärden."
 mouse_button_profiles = "Profiler för musknappar"
 mouse_profile_pointer = "Muspekare"
 mouse_profile_focused = "App med fokus"

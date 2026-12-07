@@ -137,22 +137,73 @@ fn build_devices_skips_transient_zero_unit_direct_identity() {
     assert_eq!(devices[0].config_key, "serial:abc123");
 }
 
-#[test]
-fn protoarc_profiles_follow_the_mouse_across_selection_disable_and_reconnect() {
+fn protoarc_fixture() -> (StandaloneDevice, String) {
     use openlogi_core::hid::host_mouse::{protoarc_address, protoarc_device};
-
     let address = protoarc_address(
         "0005:25A7:FAA0.0001",
         "ProtoArc EM11 NL",
         Some("02:00:00:00:00:01"),
     )
     .unwrap();
-    let identity = address.identity.clone();
-    let mut mouse = protoarc_device(address);
+    let mouse = protoarc_device(address);
     let key = DeviceStableId::from_parts(Some(&mouse.route()), DIRECT_DEVICE_INDEX, None, [0; 4])
         .physical_key()
         .unwrap()
         .into_string();
+    (mouse, key)
+}
+
+#[test]
+fn protoarc_pointing_is_scoped_to_the_mouse_and_invalidates_a_changed_tap() {
+    use openlogi_core::config::{HostPointerSettings, HostSpeed};
+    let (mouse, key) = protoarc_fixture();
+    let identity = mouse.address.identity.clone();
+    let lift_key = "serial:fixture-lift";
+    let lift = direct_inventory_state(0xb031, Some("fixture-lift"), [0; 4], true);
+    let settings = HostPointerSettings {
+        pointer_speed: HostSpeed::try_from(145).unwrap(),
+        ..Default::default()
+    };
+    let mut config = Config::default();
+    config.devices.entry(key.clone()).or_default().host_pointer = settings;
+    config
+        .devices
+        .entry(lift_key.into())
+        .or_default()
+        .host_pointer
+        .reverse_scroll = true;
+    config.set_binding(&key, ButtonId::Back, Action::Copy.into());
+    let mut orch = orchestrator(config.clone());
+    orch.refresh_inventory(&[lift], &[mouse], false);
+    let published = |orch: &Orchestrator, key: &str| {
+        orch.shared
+            .hook_maps
+            .read()
+            .unwrap()
+            .host_mice
+            .get(key)
+            .map(|mouse| Arc::clone(&mouse.pointing))
+    };
+    let first = published(&orch, &identity).unwrap();
+    assert_eq!(*first, settings);
+    assert!(published(&orch, lift_key).is_none());
+    for selected in [lift_key, key.as_str()] {
+        config.set_selected_device(Some(selected.to_owned()));
+        orch.reload_config(config.clone());
+        assert!(Arc::ptr_eq(&first, &published(&orch, &identity).unwrap()));
+    }
+    config.set_binding(&key, ButtonId::Back, Action::Paste.into());
+    orch.reload_config(config.clone());
+    assert!(!Arc::ptr_eq(&first, &published(&orch, &identity).unwrap()));
+    config.set_device_enabled(&key, false);
+    orch.reload_config(config);
+    assert!(published(&orch, &identity).is_none());
+}
+
+#[test]
+fn protoarc_profiles_follow_the_mouse_across_selection_disable_and_reconnect() {
+    let (mut mouse, key) = protoarc_fixture();
+    let identity = mouse.address.identity.clone();
     // Force the keyboard ahead of the Lift in canonical inventory order.
     let mut keyboard = direct_inventory_state(0xb020, Some("fixture-keys"), [0; 4], true);
     keyboard.paired[0].kind = DeviceKind::Keyboard;

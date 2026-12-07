@@ -248,6 +248,13 @@ select_device_button_description = "Valitse laitteesta painike, jonka toimintoa 
 remove_profile_description = "Tämä poistaa profiilin mukautetut painikesidonnat. Oletussidontoihin ei tehdä muutoksia."
 
 [pointer]
+host_scroll_speed = "Vieritysnopeus"
+host_precision_speed = "Tarkkuustilan nopeus"
+host_precision_button = "Tarkkuustila"
+host_precision_help = "Pidä painiketta painettuna ja liikuta hiirtä tarkempaa ohjausta varten. Lyhyt painallus suorittaa tavallisen toiminnon."
+host_precision_relative = "Osuus osoittimen normaalista nopeudesta, kun painiketta pidetään painettuna."
+host_horizontal_button = "Vaakavieritys"
+host_horizontal_help = "Pidä painiketta painettuna ja vieritä sivusuunnassa hiiren rullalla. Lyhyt painallus suorittaa tavallisen toiminnon."
 mouse_button_profiles = "Hiiren painikeprofiilit"
 mouse_profile_pointer = "Hiiren osoitin"
 mouse_profile_focused = "Kohdistettu sovellus"

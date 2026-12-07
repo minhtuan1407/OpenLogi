@@ -248,6 +248,13 @@ select_device_button_description = "Seleziona un pulsante sul dispositivo per ca
 remove_profile_description = "Elimina le associazioni personalizzate di questo profilo. Quelle predefinite non verranno modificate."
 
 [pointer]
+host_scroll_speed = "Velocità di scorrimento"
+host_precision_speed = "Velocità in modalità precisione"
+host_precision_button = "Modalità precisione"
+host_precision_help = "Tieni premuto il pulsante e muovi il mouse per un controllo più preciso. Un clic breve mantiene la sua azione abituale."
+host_precision_relative = "Percentuale della normale velocità del puntatore mentre tieni premuto il pulsante."
+host_horizontal_button = "Scorrimento orizzontale"
+host_horizontal_help = "Tieni premuto il pulsante e gira la rotella per scorrere lateralmente. Un clic breve mantiene la sua azione abituale."
 mouse_button_profiles = "Profili dei pulsanti del mouse"
 mouse_profile_pointer = "Puntatore del mouse"
 mouse_profile_focused = "Applicazione con il focus"

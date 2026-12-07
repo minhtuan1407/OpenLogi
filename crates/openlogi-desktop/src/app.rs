@@ -26,6 +26,7 @@ use crate::features::lighting::keyboard_rgb::LightingPanel;
 use crate::features::lighting::standalone::LightPanel;
 use crate::features::mouse::view::MouseModelView;
 use crate::features::pointer::dpi::DpiPanel;
+use crate::features::pointer::host::HostPointerPanel;
 use crate::features::pointer::momentum::{MomentumPanel, MomentumScope};
 use crate::features::pointer::smartshift::SmartShiftPanel;
 use crate::features::profiles::{AppCatalogPicker, ProfileIconCache};
@@ -120,8 +121,8 @@ impl DetailTab {
     ///
     /// [`Capabilities`]: openlogi_core::device::Capabilities
     fn tabs_for(record: &DeviceRecord) -> Vec<Self> {
-        if record.host_buttons_only() {
-            return vec![Self::Buttons, Self::Device];
+        if record.is_host_mouse() {
+            return vec![Self::Buttons, Self::Pointer, Self::Device];
         }
         let caps = record.capabilities_or_presumed();
         // Buttons panel is a mouse-model silhouette — only for pointer devices.
@@ -247,6 +248,7 @@ pub struct AppView {
     keyboard_model: Entity<FunctionRowView>,
     disable_keys_panel: Entity<DisableKeysPanel>,
     dpi_panel: Entity<DpiPanel>,
+    host_pointer_panel: Entity<HostPointerPanel>,
     smartshift_panel: Entity<SmartShiftPanel>,
     momentum_panel: Entity<MomentumPanel>,
     lighting_panel: Entity<LightingPanel>,
@@ -340,6 +342,7 @@ impl AppView {
         let keyboard_model = cx.new(FunctionRowView::new);
         let disable_keys_panel = cx.new(DisableKeysPanel::new);
         let dpi_panel = cx.new(DpiPanel::new);
+        let host_pointer_panel = cx.new(HostPointerPanel::new);
         let smartshift_panel = cx.new(SmartShiftPanel::new);
         let momentum_panel = cx.new(|cx| MomentumPanel::new(MomentumScope::SelectedDevice, cx));
         let lighting_panel = cx.new(|cx| LightingPanel::new(window, cx));
@@ -366,6 +369,7 @@ impl AppView {
             keyboard_model,
             disable_keys_panel,
             dpi_panel,
+            host_pointer_panel,
             smartshift_panel,
             momentum_panel,
             lighting_panel,
@@ -788,6 +792,7 @@ impl AppView {
                         keyboard_model: &self.keyboard_model,
                         disable_keys_panel: &self.disable_keys_panel,
                         dpi_panel: &self.dpi_panel,
+                        host_pointer_panel: &self.host_pointer_panel,
                         smartshift_panel: &self.smartshift_panel,
                         momentum_panel: &self.momentum_panel,
                         lighting_panel: &self.lighting_panel,

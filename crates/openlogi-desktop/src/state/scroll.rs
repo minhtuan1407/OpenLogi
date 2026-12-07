@@ -2,14 +2,55 @@
 
 use tracing::debug;
 
-use openlogi_core::config::{Config, MomentumScrolling};
+use openlogi_core::config::{Config, HostPointerSettings, MomentumScrolling};
 
 use crate::state::devices::DeviceRecord;
 
 use super::events::StateEvents;
-use super::{AppState, StateEvent};
+use super::{AppState, DeviceKey, StateEvent};
 
 impl AppState {
+    /// Saved pointer and wheel controls for the selected host-managed mouse.
+    pub(crate) fn current_host_pointer(&self) -> Option<(DeviceKey, HostPointerSettings)> {
+        let record = self
+            .current_record()
+            .filter(|record| record.is_host_mouse())?;
+        let settings = self
+            .config
+            .devices
+            .get(record.persistent_config_key()?)
+            .map_or_else(HostPointerSettings::default, |device| device.host_pointer);
+        Some((record.device_key(), settings))
+    }
+
+    /// Save a control only while the mouse for which it was rendered is selected.
+    pub(crate) fn commit_host_pointer(
+        &mut self,
+        key: &DeviceKey,
+        change: impl FnOnce(&mut HostPointerSettings),
+    ) -> StateEvents {
+        let Some((selected, previous)) = self.current_host_pointer() else {
+            return StateEvents::none();
+        };
+        if &selected != key {
+            return StateEvents::none();
+        }
+        let mut next = previous;
+        change(&mut next);
+        if next == previous {
+            return StateEvents::none();
+        }
+        self.config.edit(|config| {
+            config
+                .devices
+                .entry(key.as_str().to_owned())
+                .or_default()
+                .host_pointer = next;
+        });
+        self.persist_and_reload("host pointer settings");
+        StateEvent::DeviceConfigChanged(selected).into()
+    }
+
     /// Whether the active device's scroll wheel is inverted (issue #126).
     /// `false` when no device is selected or the device hasn't opted in.
     #[must_use]

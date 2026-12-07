@@ -56,10 +56,12 @@ v10 adds the per-device `disabled_keys` policy. Older readers reject a v10
 header before parsing its fields. A v9 file without the policy still loads.
 v11 adds the `[flow]` section. Older readers reject a v11 header before
 parsing its fields. A v10 file without the section loads with Flow disabled.
+v12 adds the optional per-device `host_pointer` table. A v11 file starts with
+native pointer and scroll speeds and both thumb-button holds off.
 
 ## Shape
 
-`schema_version` is required and currently `11`. `selected_device` is an
+`schema_version` is required and currently `12`. `selected_device` is an
 optional physical device key.
 
 `[app_settings]` contains application-wide preferences:
@@ -165,6 +167,15 @@ A camera without a USB serial has no unique port-stable identity. Its
 `custom_name` key therefore follows the OS capture id so two same-model cameras
 remain distinguishable; moving it to another USB port may require naming it
 again.
+
+In the Linux Bluetooth ProtoArc EM11 NL's `host_pointer` table, `pointer_speed`
+and `scroll_speed` each accept 25–300 percent (default 100).
+`reverse_scroll` is a boolean (default false). Set `precision_button` or
+`horizontal_button` to `"back"` or `"forward"`. Omit the field to turn that hold
+off. `precision_speed` accepts 10–90 percent of normal pointer speed (default
+50). The **Pointer** tab edits this table. A selected hold takes precedence over
+a long-press or held-modifier binding on the same button. An unused tap still
+delivers its short action.
 
 Common device fields are:
 

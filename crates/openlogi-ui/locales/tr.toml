@@ -248,6 +248,13 @@ select_device_button_description = "Ne yapacağını değiştirmek için cihaz �
 remove_profile_description = "Bu, profildeki özel düğme atamalarını siler. Varsayılan atamalar etkilenmez."
 
 [pointer]
+host_scroll_speed = "Kaydırma hızı"
+host_precision_speed = "Hassas mod hızı"
+host_precision_button = "Hassas mod"
+host_precision_help = "Daha hassas hareket için düğmeyi basılı tutarak fareyi hareket ettirin. Kısa tıklama normal işlevini korur."
+host_precision_relative = "Düğme basılıyken normal işaretçi hızının uygulanacak yüzdesi."
+host_horizontal_button = "Yatay kaydırma"
+host_horizontal_help = "Yana kaydırmak için düğmeyi basılı tutup tekerleği çevirin. Kısa tıklama normal işlevini korur."
 mouse_button_profiles = "Fare düğmesi profilleri"
 mouse_profile_pointer = "Fare işaretçisi"
 mouse_profile_focused = "Odaklanmış uygulama"

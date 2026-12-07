@@ -248,6 +248,13 @@ select_device_button_description = "Select a button on the device to change what
 remove_profile_description = "This deletes the custom button bindings in this profile. Default bindings are not affected."
 
 [pointer]
+host_scroll_speed = "Scroll speed"
+host_precision_speed = "Precision speed"
+host_precision_button = "Precision mode"
+host_precision_help = "Hold the button and move for finer control. A tap keeps its usual action."
+host_precision_relative = "Percentage of your normal pointer speed while the button is held."
+host_horizontal_button = "Horizontal scroll"
+host_horizontal_help = "Hold the button and turn the wheel to scroll sideways. A tap keeps its usual action."
 mouse_button_profiles = "Mouse button profiles"
 mouse_profile_pointer = "Mouse pointer"
 mouse_profile_focused = "Focused application"

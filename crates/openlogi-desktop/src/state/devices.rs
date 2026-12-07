@@ -125,8 +125,8 @@ pub struct DeviceRecord {
 }
 
 impl DeviceRecord {
-    /// The driver exposes only the standard mouse buttons delivered by the host.
-    pub(crate) fn host_buttons_only(&self) -> bool {
+    /// The host input driver manages this mouse's buttons, pointer and wheel.
+    pub(crate) fn is_host_mouse(&self) -> bool {
         self.driver_id.as_deref() == Some(openlogi_core::hid::PROTOARC_EM11_NL_DRIVER_ID)
     }
 

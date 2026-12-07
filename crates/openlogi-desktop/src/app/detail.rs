@@ -36,8 +36,10 @@ use crate::features::lighting::standalone::LightPanel;
 use crate::features::lighting::visual as light_visual;
 use crate::features::mouse::view::MouseModelView;
 use crate::features::pointer::dpi::DpiPanel;
+use crate::features::pointer::host::HostPointerPanel;
 use crate::features::pointer::momentum::{MomentumPanel, confirm_turning_off_with_smooth_wheel};
 use crate::features::pointer::smartshift::SmartShiftPanel;
+use crate::features::pointer::{POINTER_CARD_MIN_W, pointer_grid_card};
 use crate::features::profiles::{
     AppCatalogPicker, ProfileIconCache, action_ring_profile_scope_bar, button_profile_scope_bar,
 };
@@ -57,7 +59,6 @@ mod easy_switch;
 /// one pixel at every interface scale, so keep a little slack for it below 100 %.
 const LIGHT_CONTROLS_W: Rems = rems(25.);
 const LIGHT_CONTROLS_MIN_W: Rems = rems(22.5);
-const POINTER_CARD_MIN_W: Rems = rems(20.75);
 
 /// Compact device identity bar. Section navigation belongs to the workspace
 /// rail below; pairing belongs to the Devices screen, so neither competes with
@@ -109,6 +110,7 @@ pub(super) struct DetailPanels<'a> {
     pub keyboard_model: &'a gpui::Entity<FunctionRowView>,
     pub disable_keys_panel: &'a gpui::Entity<DisableKeysPanel>,
     pub dpi_panel: &'a gpui::Entity<DpiPanel>,
+    pub host_pointer_panel: &'a gpui::Entity<HostPointerPanel>,
     pub smartshift_panel: &'a gpui::Entity<SmartShiftPanel>,
     pub momentum_panel: &'a gpui::Entity<MomentumPanel>,
     pub lighting_panel: &'a gpui::Entity<LightingPanel>,
@@ -144,6 +146,18 @@ pub(super) fn detail_content(
         }
         DetailTab::Keys => {
             keys_tab(panels.keyboard_model, profile_icons, app_catalog, cx).into_any_element()
+        }
+        DetailTab::Pointer
+            if AppState::try_read(cx)
+                .and_then(AppState::current_record)
+                .is_some_and(DeviceRecord::is_host_mouse) =>
+        {
+            tab_body(
+                DetailTab::Pointer,
+                ContentWidth::Large,
+                panels.host_pointer_panel.clone(),
+            )
+            .into_any_element()
         }
         DetailTab::Pointer => pointer_tab(
             panels.dpi_panel,
@@ -586,18 +600,6 @@ fn onboard_memory_control(
                 AppState::refresh_onboard_later(cx);
             }
         })
-}
-
-fn pointer_grid_card(card: impl IntoElement) -> impl IntoElement {
-    // At 100%, two cards plus one 16 px gap fit exactly inside the 720 px
-    // window minimum after this tab's 20 px side insets, while still leaving a
-    // usable slider: 332·2 + 16 + 20·2 = 720. In rems, the whole relationship
-    // scales together.
-    div()
-        .min_w(POINTER_CARD_MIN_W)
-        .flex_1()
-        .h_full()
-        .child(card)
 }
 
 /// What the scrolling card shows for the selected device — `Default` is the
@@ -1159,7 +1161,7 @@ fn configuration_rows(state: Option<&AppState>) -> Vec<(SharedString, String)> {
     let mut rows = vec![(tr!("profiles.active_profile"), profile)];
     if let Some(layout) = state
         .and_then(AppState::current_record)
-        .filter(|record| record.host_buttons_only())
+        .filter(|record| record.is_host_mouse())
         .and_then(DeviceRecord::button_layout)
     {
         rows.push((
@@ -1342,7 +1344,7 @@ mod tests {
         let index = state
             .devices()
             .iter()
-            .position(DeviceRecord::host_buttons_only)
+            .position(DeviceRecord::is_host_mouse)
             .unwrap();
         let _events = state.select_device(index);
         assert_eq!(

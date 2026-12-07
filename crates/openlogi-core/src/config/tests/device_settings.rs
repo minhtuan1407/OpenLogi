@@ -740,3 +740,22 @@ fn gshift_is_held_only_by_a_plain_binding() {
     cfg.set_binding("g502", ButtonId::Forward, Binding::Single(Action::GShift));
     assert!(cfg.uses_gshift("g502"));
 }
+#[test]
+fn host_pointer_settings_round_trip_without_affecting_other_devices() {
+    let old: DeviceConfig = toml::from_str("").unwrap();
+    assert!(!toml::to_string(&old).unwrap().contains("host_pointer"));
+    let text = "[host_pointer]\npointer_speed = 150\nscroll_speed = 75\nprecision_speed = 40\nreverse_scroll = true\nprecision_button = 'forward'\nhorizontal_button = 'back'";
+    let device: DeviceConfig = toml::from_str(text).expect("valid per-device controls");
+    let saved = toml::to_string(&device).unwrap();
+    assert!(saved.contains("pointer_speed = 150"));
+    assert_eq!(toml::from_str::<DeviceConfig>(&saved).unwrap(), device);
+    for invalid in [
+        "pointer_speed = 0",
+        "scroll_speed = 301",
+        "precision_speed = 100",
+        "horizontal_button = 'left'",
+    ] {
+        toml::from_str::<DeviceConfig>(&format!("[host_pointer]\n{invalid}"))
+            .expect_err("out-of-range speeds and unknown buttons must be rejected");
+    }
+}

@@ -248,6 +248,13 @@ select_device_button_description = "동작을 변경할 버튼을 기기에서 �
 remove_profile_description = "이 프로필의 사용자 지정 버튼 할당을 삭제합니다. 기본 할당에는 영향을 주지 않습니다."
 
 [pointer]
+host_scroll_speed = "스크롤 속도"
+host_precision_speed = "정밀 모드 속도"
+host_precision_button = "정밀 모드"
+host_precision_help = "버튼을 누른 채 마우스를 움직이면 더 정밀하게 조작할 수 있습니다. 짧게 누르면 원래 동작이 실행됩니다."
+host_precision_relative = "버튼을 누른 동안 적용할 속도를 평소 포인터 속도에 대한 비율로 설정합니다."
+host_horizontal_button = "가로 스크롤"
+host_horizontal_help = "버튼을 누른 채 휠을 돌리면 가로로 스크롤됩니다. 짧게 누르면 원래 동작이 실행됩니다."
 mouse_button_profiles = "마우스 버튼 프로필"
 mouse_profile_pointer = "마우스 포인터"
 mouse_profile_focused = "포커스된 앱"

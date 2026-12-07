@@ -97,7 +97,7 @@ fn protoarc_button_picker_saves_a_host_action(cx: &mut TestAppContext) {
             let index = state
                 .devices()
                 .iter()
-                .position(DeviceRecord::host_buttons_only)
+                .position(DeviceRecord::is_host_mouse)
                 .unwrap();
             state.select_device(index)
         });

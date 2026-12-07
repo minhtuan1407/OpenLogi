@@ -248,6 +248,13 @@ select_device_button_description = "Sélectionnez un bouton de l’appareil pour
 remove_profile_description = "Les affectations personnalisées de ce profil seront supprimées. Celles par défaut ne seront pas modifiées."
 
 [pointer]
+host_scroll_speed = "Vitesse de défilement"
+host_precision_speed = "Vitesse en mode précision"
+host_precision_button = "Mode précision"
+host_precision_help = "Maintenez le bouton enfoncé et déplacez la souris pour viser plus précisément. Un clic bref conserve son action habituelle."
+host_precision_relative = "Pourcentage de la vitesse normale du pointeur lorsque le bouton est maintenu."
+host_horizontal_button = "Défilement horizontal"
+host_horizontal_help = "Maintenez le bouton enfoncé et tournez la molette pour faire défiler horizontalement. Un clic bref conserve son action habituelle."
 mouse_button_profiles = "Profils des boutons de souris"
 mouse_profile_pointer = "Pointeur de la souris"
 mouse_profile_focused = "Application au premier plan"

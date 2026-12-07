@@ -8,7 +8,7 @@ mod diverted;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::mpsc;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, RwLock, TryLockError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -34,8 +34,9 @@ pub(crate) use diverted::DivertedButtons;
 
 /// Bindings for one independently identified host mouse. It has no HID++
 /// capture or G-Shift layer.
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub(crate) struct HostMouseBindings {
+    pub(crate) pointing: Arc<openlogi_core::config::HostPointerSettings>,
     pub(crate) bindings: BTreeMap<ButtonId, Binding>,
     pub(crate) pointer: Option<PointerSelection>,
 }
@@ -56,7 +57,7 @@ pub struct HookMaps {
     /// focused policy.
     pub(crate) pointer: Option<PointerSelection>,
     /// Keys are opaque identities shared by raw inventory and physical input.
-    pub(crate) host_mice: HashMap<String, HostMouseBindings>,
+    pub(crate) host_mice: HashMap<String, Arc<HostMouseBindings>>,
     /// Device whose binding maps this snapshot contains.
     pub(crate) selected_device: Option<Arc<str>>,
     /// The HID++ route of `selected_device`, which names that device's
@@ -82,6 +83,52 @@ struct HookButton {
     device_key: Option<Arc<str>>,
 }
 
+impl HostMouseBindings {
+    fn button(&self, id: ButtonId) -> HookButton {
+        HookButton {
+            binding: self.bindings.get(&id).cloned(),
+            pointer: self.pointer.as_ref().map(|pointer| pointer.press(id)),
+            ..HookButton::default()
+        }
+    }
+}
+
+/// The last complete profile this evdev reader received. Input arriving
+/// during a publication uses that profile for the whole report, including
+/// delayed thumb taps. Only a completed lookup can disable or replace it.
+#[derive(Default)]
+struct ReaderProfile {
+    identity: String,
+    mouse: Option<Arc<HostMouseBindings>>,
+}
+
+impl ReaderProfile {
+    fn sample(
+        &mut self,
+        hooks: &SharedHookMaps,
+        identity: &str,
+    ) -> Option<Arc<openlogi_core::config::HostPointerSettings>> {
+        if self.identity != identity {
+            identity.clone_into(&mut self.identity);
+            self.mouse = None;
+        }
+        match hooks.try_read() {
+            Ok(maps) => self.mouse = maps.host_mice.get(identity).cloned(),
+            Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::Poisoned(_)) => self.mouse = None,
+        }
+        self.mouse.as_ref().map(|mouse| Arc::clone(&mouse.pointing))
+    }
+
+    fn button(&self, identity: &str, id: ButtonId) -> Option<HookButton> {
+        (identity == self.identity).then(|| {
+            self.mouse
+                .as_ref()
+                .map_or_else(HookButton::default, |mouse| mouse.button(id))
+        })
+    }
+}
+
 impl HookMaps {
     /// Resolve the binding and its dispatch context together, while inventory
     /// and the application profile still describe the same press.
@@ -90,11 +137,7 @@ impl HookMaps {
             return self
                 .host_mice
                 .get(identity)
-                .map_or_else(HookButton::default, |mouse| HookButton {
-                    binding: mouse.bindings.get(&id).cloned(),
-                    pointer: mouse.pointer.as_ref().map(|pointer| pointer.press(id)),
-                    ..HookButton::default()
-                });
+                .map_or_else(HookButton::default, |mouse| mouse.button(id));
         }
         let (binding, gesture) = self.press_binding(id);
         HookButton {
@@ -444,6 +487,8 @@ impl ButtonPresses {
 }
 
 thread_local! {
+    static HOST_READER_PROFILE: RefCell<ReaderProfile> = RefCell::default();
+
     /// The OS-hook button presses of one hook-callback thread: the single
     /// macOS tap thread, or — on Linux — one thread per device, so two mice
     /// never share a hold (a press on one can't hijack the other's swipe).
@@ -558,10 +603,15 @@ fn handle_button(
     }
     // `try_read` only: a blocking read on the tap thread freezes every pointer
     // event while a config rebuild holds the write lock. Fail open if unavailable.
-    let button = match hooks.try_read() {
+    let report_button = device
+        .and_then(|device| device.host_mouse.as_deref())
+        .and_then(|identity| {
+            HOST_READER_PROFILE.with_borrow(|profile| profile.button(identity, id))
+        });
+    let button = report_button.unwrap_or_else(|| match hooks.try_read() {
         Ok(maps) => maps.button(id, device),
         Err(_) => HookButton::default(),
-    };
+    });
     let phase = match button.diverted {
         Some(diverted) => PressPhase::Diverted(diverted),
         None => start_press(id, device, button, capture_safari_pid, dispatcher),
@@ -785,7 +835,8 @@ pub fn start(
 
     // The per-hold pointer accumulator lives in the thread-local `PRESSES`;
     // the callback must never block — see the freeze-hazard note in `macos.rs`.
-    let result = Hook::start(move |event| match event {
+    let pointing_maps = Arc::clone(&hooks);
+    let handle = move |event| match event {
         HookEvent::Mouse(event) => {
             monitor.record(&event);
             match event {
@@ -847,6 +898,9 @@ pub fn start(
             &dispatcher,
             ActionDispatchTarget::capture,
         ),
+    };
+    let result = Hook::start_with_host_pointer(handle, move |identity| {
+        HOST_READER_PROFILE.with_borrow_mut(|profile| profile.sample(&pointing_maps, identity))
     });
 
     match result {

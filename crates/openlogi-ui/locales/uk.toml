@@ -248,6 +248,13 @@ select_device_button_description = "Виберіть кнопку на прис�
 remove_profile_description = "Власні прив'язки кнопок у цьому профілі буде видалено. Типові прив'язки не зміняться."
 
 [pointer]
+host_scroll_speed = "Швидкість прокручування"
+host_precision_speed = "Швидкість у точному режимі"
+host_precision_button = "Точний режим"
+host_precision_help = "Утримуйте кнопку й рухайте мишу для точнішого керування. Коротке натискання виконує звичну дію."
+host_precision_relative = "Відсоток від звичайної швидкості вказівника, поки кнопку натиснуто."
+host_horizontal_button = "Горизонтальне прокручування"
+host_horizontal_help = "Утримуйте кнопку й обертайте коліщатко, щоб прокручувати вбік. Коротке натискання виконує звичну дію."
 mouse_button_profiles = "Профілі кнопок миші"
 mouse_profile_pointer = "Вказівник миші"
 mouse_profile_focused = "Застосунок у фокусі"

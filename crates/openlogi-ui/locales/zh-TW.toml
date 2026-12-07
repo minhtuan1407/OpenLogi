@@ -248,6 +248,13 @@ select_device_button_description = "選擇裝置上的按鍵以變更其功能�
 remove_profile_description = "這會刪除此設定檔的自訂按鍵指派，不會影響預設指派。"
 
 [pointer]
+host_scroll_speed = "捲動速度"
+host_precision_speed = "精細模式速度"
+host_precision_button = "精細模式"
+host_precision_help = "按住按鈕並移動滑鼠，可更精細地控制游標。短按仍會執行原有操作。"
+host_precision_relative = "按住按鈕時的游標速度，以一般速度的百分比表示。"
+host_horizontal_button = "水平捲動"
+host_horizontal_help = "按住按鈕並轉動滾輪即可水平捲動。短按仍會執行原有操作。"
 mouse_button_profiles = "滑鼠按鍵設定檔"
 mouse_profile_pointer = "滑鼠指標"
 mouse_profile_focused = "焦點應用程式"

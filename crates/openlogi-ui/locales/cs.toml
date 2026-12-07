@@ -248,6 +248,13 @@ select_device_button_description = "Vyberte tlačítko na zařízení a změňte
 remove_profile_description = "Odstraní vlastní přiřazení tlačítek v tomto profilu. Výchozí přiřazení se nezmění."
 
 [pointer]
+host_scroll_speed = "Rychlost posouvání"
+host_precision_speed = "Rychlost v přesném režimu"
+host_precision_button = "Přesný režim"
+host_precision_help = "Pro jemnější pohyb podržte tlačítko a pohněte myší. Krátký stisk zachová obvyklou akci."
+host_precision_relative = "Procento běžné rychlosti ukazatele při podržení tlačítka."
+host_horizontal_button = "Vodorovné posouvání"
+host_horizontal_help = "Podržte tlačítko a otáčejte kolečkem pro posouvání do stran. Krátký stisk zachová obvyklou akci."
 mouse_button_profiles = "Profily tlačítek myši"
 mouse_profile_pointer = "Ukazatel myši"
 mouse_profile_focused = "Aktivní aplikace"

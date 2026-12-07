@@ -60,14 +60,14 @@ pub(super) enum WheelAxis {
 }
 
 impl WheelAxis {
-    fn hi_res_code(self) -> RelativeAxisCode {
+    pub(super) fn hi_res_code(self) -> RelativeAxisCode {
         match self {
             Self::Vertical => RelativeAxisCode::REL_WHEEL_HI_RES,
             Self::Horizontal => RelativeAxisCode::REL_HWHEEL_HI_RES,
         }
     }
 
-    fn low_res_code(self) -> RelativeAxisCode {
+    pub(super) fn low_res_code(self) -> RelativeAxisCode {
         match self {
             Self::Vertical => RelativeAxisCode::REL_WHEEL,
             Self::Horizontal => RelativeAxisCode::REL_HWHEEL,
@@ -154,6 +154,25 @@ pub(super) struct PassThroughWheel {
 }
 
 impl PassThroughWheel {
+    /// Hold low-resolution companions and wheel movement at rest. A returned
+    /// axis identifies a high-resolution release awaiting the hook's verdict.
+    pub(super) fn filter_hires(
+        &mut self,
+        event: InputEvent,
+        hires: bool,
+    ) -> Option<(InputEvent, Option<WheelAxis>)> {
+        match WheelEvent::try_from(event).ok().filter(|_| hires) {
+            Some(WheelEvent::LowRes(axis, value)) => {
+                self.low_res(axis, value);
+                None
+            }
+            Some(WheelEvent::HiRes(axis, value)) => self
+                .hi_res(axis, value, event.timestamp())
+                .map(|event| (event, Some(axis))),
+            None => Some((event, None)),
+        }
+    }
+
     /// Take a hi-res movement of `value` on `axis`, reported at `at`. Returns
     /// the hi-res event to dispatch, which includes what was held on that
     /// axis, or `None` while the wheel stays at rest. A zero movement carries

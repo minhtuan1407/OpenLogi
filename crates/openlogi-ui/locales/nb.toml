@@ -248,6 +248,13 @@ select_device_button_description = "Velg en knapp på enheten for å endre funks
 remove_profile_description = "Dette sletter profilens egendefinerte knappetilordninger. Standardtilordninger påvirkes ikke."
 
 [pointer]
+host_scroll_speed = "Rullehastighet"
+host_precision_speed = "Hastighet i presisjonsmodus"
+host_precision_button = "Presisjonsmodus"
+host_precision_help = "Hold knappen inne og beveg musen for finere kontroll. Et kort trykk utfører den vanlige handlingen."
+host_precision_relative = "Prosent av normal pekerhastighet mens knappen holdes inne."
+host_horizontal_button = "Vannrett rulling"
+host_horizontal_help = "Hold knappen inne og drei hjulet for å rulle sidelengs. Et kort trykk utfører den vanlige handlingen."
 mouse_button_profiles = "Profiler for museknapper"
 mouse_profile_pointer = "Musepeker"
 mouse_profile_focused = "App med fokus"

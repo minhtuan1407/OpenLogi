@@ -15,7 +15,7 @@ use crate::state::devices::DeviceRecord;
 impl DeviceRecord {
     /// The physical buttons the editor can assign on this device.
     pub(crate) fn button_layout(&self) -> Option<&'static GamingLayout> {
-        if self.host_buttons_only() {
+        if self.is_host_mouse() {
             return Some(&STANDARD_BUTTONS);
         }
         GamingButtons::for_device(&self.model_key, self.capabilities.as_ref())

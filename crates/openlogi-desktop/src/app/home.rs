@@ -285,7 +285,7 @@ pub(super) fn transport_icon(
 ) -> Svg {
     let glyph = if matches!(record.kind, DeviceKind::Camera) {
         ConnectionGlyph::Cable
-    } else if record.host_buttons_only() {
+    } else if record.is_host_mouse() {
         ConnectionGlyph::Bluetooth
     } else {
         connection_glyph(
@@ -628,7 +628,7 @@ fn device_image(
     }
     // Cameras carry no depot asset, so give them a recognisable glyph on their
     // gallery card instead of the generic chip fallback.
-    let icon = if record.host_buttons_only() {
+    let icon = if record.is_host_mouse() {
         Icon::empty().path("action-icons/mouse.svg")
     } else if matches!(record.kind, DeviceKind::Camera) {
         Icon::new(IconName::Eye)

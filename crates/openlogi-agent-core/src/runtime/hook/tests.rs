@@ -82,10 +82,11 @@ fn an_identified_host_mouse_never_uses_the_selected_mouses_bindings() {
         bindings: BTreeMap::from([(ButtonId::Back, Action::Undo.into())]),
         host_mice: HashMap::from([(
             "stable:first".into(),
-            HostMouseBindings {
+            Arc::new(HostMouseBindings {
+                pointing: Arc::default(),
                 bindings: BTreeMap::from([(ButtonId::Back, held.clone().into())]),
                 pointer: None,
-            },
+            }),
         )]),
         ..HookMaps::default()
     }));
@@ -130,6 +131,62 @@ fn an_identified_host_mouse_never_uses_the_selected_mouses_bindings() {
     }
     assert_eq!(edge(&mapped, true), EventDisposition::PassThrough);
     assert_eq!(edge(&mapped, false), EventDisposition::PassThrough);
+    assert!(owner.shutdown());
+}
+
+#[test]
+fn a_busy_publication_preserves_the_readers_precision_profile_and_tap_binding() {
+    use openlogi_core::config::{HostPointerSettings, HostThumbButton};
+    let settings = Arc::new(HostPointerSettings {
+        precision_button: Some(HostThumbButton::Back),
+        ..Default::default()
+    });
+    let maps = Arc::new(RwLock::new(HookMaps {
+        host_mice: HashMap::from([(
+            "first".into(),
+            Arc::new(HostMouseBindings {
+                pointing: Arc::clone(&settings),
+                bindings: BTreeMap::from([(ButtonId::Back, Action::Copy.into())]),
+                pointer: None,
+            }),
+        )]),
+        ..Default::default()
+    }));
+    let sample = || HOST_READER_PROFILE.with_borrow_mut(|reader| reader.sample(&maps, "first"));
+    let start = sample().unwrap();
+    let mut publishing = maps.write().unwrap();
+    publishing.host_mice.clear();
+    assert!(Arc::ptr_eq(&start, &sample().unwrap()));
+    assert!(ReaderProfile::default().sample(&maps, "unknown").is_none());
+    drop(publishing);
+
+    // Publication B has completed after this report sampled A. Its deferred
+    // tap still uses A even though the shared maps would now pass it through.
+    let (dispatcher, mut owner, events) = test_dispatcher();
+    let source = EventDevice {
+        host_mouse: Some("first".into()),
+        ..Default::default()
+    };
+    let edge = |pressed| {
+        handle_button(
+            ButtonId::Back,
+            pressed,
+            Some(&source),
+            &[],
+            &maps,
+            &dispatcher,
+            || None,
+        )
+    };
+    assert_eq!(edge(true), EventDisposition::Suppress);
+    assert_eq!(edge(false), EventDisposition::Suppress);
+    assert!(
+        matches!(events.recv_timeout(Duration::from_secs(1)).unwrap(),
+        super::super::button::ButtonRuntimeEvent::Started(press) if press.start_action() == Some(&Action::Copy))
+    );
+    assert!(sample().is_none());
+    assert_eq!(edge(true), EventDisposition::PassThrough);
+    assert_eq!(edge(false), EventDisposition::PassThrough);
     assert!(owner.shutdown());
 }
 

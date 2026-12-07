@@ -1155,7 +1155,7 @@ fn record(kind: DeviceKind, capabilities: Option<Capabilities>) -> DeviceRecord 
 }
 
 #[test]
-fn protoarc_offers_its_three_host_buttons_online_and_offline() {
+fn protoarc_offers_its_three_buttons_and_host_pointer_controls_online_and_offline() {
     use openlogi_core::binding::ButtonId;
     use openlogi_core::hid::PROTOARC_EM11_NL_DRIVER_ID;
 
@@ -1165,7 +1165,7 @@ fn protoarc_offers_its_three_host_buttons_online_and_offline() {
         mouse.presence = Presence::Listed(link);
         assert_eq!(
             DetailTab::tabs_for(&mouse),
-            [DetailTab::Buttons, DetailTab::Device]
+            [DetailTab::Buttons, DetailTab::Pointer, DetailTab::Device]
         );
         assert_eq!(
             mouse

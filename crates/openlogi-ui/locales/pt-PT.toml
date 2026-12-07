@@ -248,6 +248,13 @@ select_device_button_description = "Selecione um botão no dispositivo para alte
 remove_profile_description = "Isto elimina as atribuições personalizadas deste perfil. As atribuições predefinidas não são afetadas."
 
 [pointer]
+host_scroll_speed = "Velocidade de deslocamento"
+host_precision_speed = "Velocidade no modo de precisão"
+host_precision_button = "Modo de precisão"
+host_precision_help = "Mantenha o botão premido e mova o rato para um controlo mais preciso. Um clique breve mantém a ação habitual."
+host_precision_relative = "Percentagem da velocidade normal do ponteiro enquanto o botão estiver premido."
+host_horizontal_button = "Deslocamento horizontal"
+host_horizontal_help = "Mantenha o botão premido e rode a roda para deslocar na horizontal. Um clique breve mantém a ação habitual."
 mouse_button_profiles = "Perfis dos botões do rato"
 mouse_profile_pointer = "Ponteiro do rato"
 mouse_profile_focused = "Aplicação com foco"

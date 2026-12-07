@@ -26,13 +26,13 @@ use std::time::Duration;
 use evdev::Device;
 use tracing::{error, info, warn};
 
-use crate::{EventDevice, EventDisposition, HookError, HookEvent};
+use crate::{EventDevice, HookError};
 
 /// How long a re-created node can wait to be hooked when neither inotify nor
 /// a device-thread exit announces it.
 const RESCAN_HEARTBEAT: Duration = Duration::from_secs(30);
 
-type Callback = Arc<dyn Fn(HookEvent) -> EventDisposition + Send + Sync>;
+type Callback = Arc<super::Callbacks>;
 
 /// The handle [`super::Backend`] keeps while the hook runs.
 pub(super) struct Running {
@@ -291,7 +291,7 @@ impl Supervisor {
     /// Start a device thread for `device` and record its claim on `path`.
     fn spawn(&mut self, path: PathBuf, device: Device, source: EventDevice) -> io::Result<()> {
         let node = opened_inode(&device)?;
-        let virtual_device = super::build_virtual_device(&device)?;
+        let virtual_device = super::build_virtual_device(&device, &source)?;
         let (stop_rx, stop_tx) = super::create_pipe()?;
         let cb = Arc::clone(&self.cb);
         let stop = Arc::clone(&self.stop);

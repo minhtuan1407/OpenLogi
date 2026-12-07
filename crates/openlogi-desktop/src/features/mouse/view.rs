@@ -122,7 +122,7 @@ impl<'a> MouseWorkspaceData<'a> {
         let state = AppState::try_read(cx)?;
         let host_buttons_only = state
             .current_record()
-            .is_some_and(DeviceRecord::host_buttons_only);
+            .is_some_and(DeviceRecord::is_host_mouse);
         Some(Self {
             asset: state
                 .current_record()

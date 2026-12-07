@@ -10,9 +10,18 @@
 Pair the mouse in the desktop's Bluetooth settings. In OpenLogi, select **ProtoArc
 EM11 NL → Buttons** to assign **Middle Click**, **Back**, or **Forward**. Each mouse
 keeps its own assignments, so a Logitech Lift can stay paired alongside it.
-Left click, right click, and scrolling follow the desktop defaults. Use the
-physical DPI switch to change sensitivity. This driver supports the Bluetooth
-connection (`25a7:faa0`).
+Open **Pointer** to adjust pointer and scroll speed from 25% to 300%, or to
+reverse the scroll direction. At 100%, movement and scrolling use their normal
+speed. You can assign **Back** or **Forward** to either hold action:
+
+- **Precision mode** slows movement to 10–90% of your chosen pointer speed.
+- **Horizontal scroll** turns the wheel sideways while you hold the button.
+
+A tap still runs the button's usual assignment. Both hold actions start off.
+If you also use a long-press binding, choose the other thumb for the Pointer hold.
+OpenLogi saves these settings per mouse and reapplies them after reconnecting.
+The physical DPI switch still sets the sensor sensitivity. This driver supports
+the Bluetooth connection (`25a7:faa0`).
 
 Build the agent and desktop from the same checkout of this fork. The Linux
 [build instructions](DEVELOPMENT.md#toolchain) list the dependencies.
