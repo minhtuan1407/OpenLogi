@@ -31,7 +31,7 @@ pub(crate) type PickFn = Rc<dyn Fn(Action, &mut Window, &mut App)>;
 /// each group and first-seen order across groups.
 pub(crate) fn grouped_catalog() -> Vec<(Category, Vec<Action>)> {
     let mut sections: Vec<(Category, Vec<Action>)> = Vec::new();
-    for action in Action::catalog() {
+    for action in openlogi_inject::available_action_catalog() {
         let category = action.category();
         if let Some(section) = sections
             .iter_mut()

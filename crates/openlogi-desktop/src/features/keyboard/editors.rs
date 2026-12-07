@@ -55,6 +55,7 @@ impl PowerUserKind {
         match self {
             Self::CustomShortcut => "action_ring.custom_shortcut",
             Self::OpenApplication => "action_ring.open_application_or_folder",
+            Self::TypeText if cfg!(target_os = "linux") => "actions.type_text_accessible_field",
             Self::TypeText => "actions.type_text_heading",
             Self::RunAppleScript => "actions.run_applescript_heading",
             Self::RunShellCommand => "actions.run_shell_command_heading",

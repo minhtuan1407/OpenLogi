@@ -522,7 +522,7 @@ impl ActionExecutor {
         };
         if let Some(request) = host_request.or_else(|| agent_request(action, device_key)) {
             if self.requests.send(request).is_err() {
-                warn!(action = %action.label(), "agent runtime unavailable — request ignored");
+                warn!(action = %action.log_label(), "agent runtime unavailable — request ignored");
             }
             return;
         }
@@ -604,7 +604,7 @@ impl ActionExecutor {
                         browser_nav_debounce_cancel(reservation);
                     }
                 } else {
-                    info!(action = %action.label(), "browser nav debounced — duplicate dispatch path suppressed");
+                    info!(action = %action.log_label(), "browser nav debounced — duplicate dispatch path suppressed");
                 }
                 None
             }
@@ -638,7 +638,7 @@ impl ActionExecutor {
                 | Action::PreviousDpiPreset
         ) {
             info!(
-                action = %action.label(),
+                action = %action.log_label(),
                 "no DPI presets configured for active device — press ignored"
             );
         }
@@ -652,10 +652,10 @@ impl ActionExecutor {
 fn log_bound_action(control: &PressControl, action: &Action) {
     match control {
         PressControl::Button(button) => {
-            info!(button = %button, action = %action.label(), "button → executing bound action");
+            info!(button = %button, action = %action.log_label(), "button → executing bound action");
         }
         PressControl::Key(keycode) => {
-            info!(keycode, action = %action.label(), "key → executing bound action");
+            info!(keycode, action = %action.log_label(), "key → executing bound action");
         }
     }
 }
@@ -1178,7 +1178,7 @@ fn dispatch_browser_navigation(
         ActionDispatchTarget::SafariProcess(pid) => {
             let navigated = ax_navigate(pid, matches!(action, Action::BrowserForward));
             if !navigated {
-                info!(pid, action = %action.label(), "captured Safari navigation unavailable — keyboard fallback suppressed");
+                info!(pid, action = %action.log_label(), "captured Safari navigation unavailable — keyboard fallback suppressed");
             }
             navigated
         }

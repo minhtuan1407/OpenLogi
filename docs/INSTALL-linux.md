@@ -412,6 +412,7 @@ use the keyboard fallbacks above.
 
 | Limitation | Status |
 |---|---|
+| Type Text | Focus an editable field that exposes the desktop accessibility text interface (AT-SPI). OpenLogi inserts Unicode at the caret or replaces the selection. OpenLogi skips fields it identifies as protected or masked. The clipboard is preserved. |
 | Wayland: per-application profile switching | Native on wlroots compositors (sway, Hyprland, …); GNOME needs the [companion extension](../crates/openlogi-hook/gnome-shell-extension/README.md); KDE Plasma needs the [companion KWin script](../crates/openlogi-hook/kwin-script/README.md) and otherwise falls back to XWayland. wlroots reports the xdg-shell `app_id` while X11, GNOME, and KWin report `WM_CLASS`, so a profile keyed under one does not match under the other |
 | Wayland: Actions Ring opens away from the cursor on GNOME | GNOME's window-open animation skews the ring's first pointer position. The [companion extension](../crates/openlogi-hook/gnome-shell-extension/README.md) turns that animation off for the ring; install it, then log out and back in |
 | Button capture | The ProtoArc EM11 NL Bluetooth driver supports Middle Click, Back, and Forward. Available controls on Logitech mice vary by model. |

@@ -506,6 +506,15 @@ macro_rules! derive_action_core {
 for_each_unit_action!(derive_action_core);
 
 impl Action {
+    /// Action name for execution logs. Keep configured text in the editor.
+    #[must_use]
+    pub fn log_label(&self) -> String {
+        match self {
+            Self::TypeText(_) => "Type Text".into(),
+            _ => self.label(),
+        }
+    }
+
     /// The zero-based Easy-Switch channel this action moves its device to,
     /// or `None` for any other action.
     #[must_use]

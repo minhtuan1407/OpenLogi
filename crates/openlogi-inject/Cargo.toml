@@ -24,6 +24,7 @@ tracing-subscriber = { workspace = true }
 workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+atspi = { version = "0.29", default-features = false, features = ["proxies"] }
 evdev = { workspace = true }
 zbus = "5"
 

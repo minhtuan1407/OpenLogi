@@ -943,7 +943,7 @@ fn handle_key(
     // The hook cannot say which keyboard sent the key, and the selected
     // device is not a stand-in for it.
     if action.needs_firing_device() {
-        info!(keycode, action = %action.label(), "key bound to a device-scoped action — passing through");
+        info!(keycode, action = %action.log_label(), "key bound to a device-scoped action — passing through");
         return EventDisposition::PassThrough;
     }
 

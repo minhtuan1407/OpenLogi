@@ -423,7 +423,10 @@ fn ring_catalog(
     presets: Vec<Action>,
 ) -> Vec<(Category, Vec<Action>)> {
     let mut sections: Vec<(Category, Vec<Action>)> = Vec::new();
-    for action in Action::catalog().into_iter().chain(presets) {
+    for action in openlogi_inject::available_action_catalog()
+        .into_iter()
+        .chain(presets)
+    {
         if RingAction::new(action.clone()).is_err()
             || host_calibrated.is_some_and(|calibrated| {
                 !action.is_host_mouse_action()
@@ -644,6 +647,29 @@ mod tests {
     }
 
     #[test]
+    fn button_and_ring_pickers_offer_the_hosts_window_actions() {
+        let host = openlogi_inject::available_action_catalog();
+        for sections in [
+            crate::features::binding_editor::grouped_catalog(),
+            ring_catalog(Some(false), vec![]),
+        ] {
+            for action in [
+                Action::AppExpose,
+                Action::MissionControl,
+                Action::ShowDesktop,
+                Action::LaunchpadShow,
+            ] {
+                assert_eq!(
+                    sections
+                        .iter()
+                        .any(|(_, actions)| actions.contains(&action)),
+                    host.contains(&action)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn ring_catalog_is_categorized_and_excludes_invalid_actions() {
         let host: Vec<_> = ring_catalog(Some(false), vec![])
             .into_iter()
@@ -669,7 +695,7 @@ mod tests {
             .into_iter()
             .flat_map(|(_, actions)| actions)
             .collect::<Vec<_>>();
-        assert!(actions.contains(&Action::MissionControl));
+        assert!(actions.contains(&Action::PreviousDesktop));
         assert!(!actions.contains(&Action::None));
         assert!(!actions.contains(&Action::ShowActionsRing));
     }

@@ -26,6 +26,8 @@ use openlogi_core::scroll::ScrollDelta;
 
 use super::{HeldKey, HeldOutput, KeyPhase, QuantizedScroll, ScrollQuantizer};
 
+mod text;
+
 const HIGH_RES_UNITS_PER_TICK: f64 = 120.0;
 
 #[derive(Default)]
@@ -51,7 +53,7 @@ pub(super) fn execute(action: &Action) {
         Effect::Media(key) => dispatch_media(key),
         Effect::Native(native) => dispatch_native(action, native),
         Effect::Script(script) => super::dispatch_script(script),
-        Effect::Text(text) => type_text(text),
+        Effect::Text(text) => text::enqueue(text),
         Effect::AgentSide => {
             tracing::debug!(
                 action = action.label(),
@@ -135,66 +137,89 @@ fn dispatch_media(key: MediaKey) {
     }
 }
 
-/// Dispatch a window-manager or power [`NativeAction`]. `action` is only
-/// used for its label in the "no Linux equivalent" debug log.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Desktop {
+    Gnome,
+    Kde,
+    Hyprland,
+    Other,
+}
+
+impl Desktop {
+    fn current() -> Self {
+        Self::from_session(
+            current_desktop().as_deref(),
+            std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok().as_deref(),
+        )
+    }
+
+    fn from_session(desktop: Option<&str>, hyprland_signature: Option<&str>) -> Self {
+        if hyprland_session_from_signature(hyprland_signature) {
+            Self::Hyprland
+        } else if desktop.is_some_and(|name| name.contains("kde")) {
+            Self::Kde
+        } else if desktop.is_some_and(desktop_is_gnome) {
+            Self::Gnome
+        } else {
+            Self::Other
+        }
+    }
+
+    fn supports(self, native: NativeAction) -> bool {
+        match native {
+            NativeAction::MissionControl | NativeAction::ShowDesktop => {
+                matches!(self, Self::Gnome | Self::Kde)
+            }
+            NativeAction::AppExpose => self == Self::Kde,
+            NativeAction::LaunchpadShow => matches!(self, Self::Gnome | Self::Hyprland),
+            NativeAction::PreviousDesktop
+            | NativeAction::NextDesktop
+            | NativeAction::LockScreen
+            | NativeAction::Screenshot
+            | NativeAction::CaptureRegion
+            | NativeAction::Sleep => true,
+        }
+    }
+
+    fn catalog(self) -> Vec<Action> {
+        Action::catalog().into_iter().filter(|action| {
+            !matches!(action.effect(), Effect::Native(native) if !self.supports(native))
+        }).collect()
+    }
+}
+
+pub(super) fn available_action_catalog() -> Vec<Action> {
+    Desktop::current().catalog()
+}
+
 fn dispatch_native(action: &Action, native: NativeAction) {
-    if hyprland_session() {
-        tracing::debug!(
-            desktop = std::env::var("XDG_CURRENT_DESKTOP")
-                .ok()
-                .as_deref()
-                .unwrap_or(""),
-            "Hyprland native table selected"
-        );
+    let desktop = Desktop::current();
+    if !desktop.supports(native) {
+        skip_unsupported_native(action);
+        return;
+    }
+    if desktop == Desktop::Hyprland {
         dispatch_hyprland_native(action, native);
         return;
     }
-    dispatch_generic_linux_native(action, native);
-}
-
-fn dispatch_generic_linux_native(action: &Action, native: NativeAction) {
     match native {
-        // On KDE, KWin's Overview effect via its global-shortcut component.
-        // GNOME's overlay key toggles the Activities overview on a bare tap;
-        // no other tested desktop binds Super alone the same way (KDE opens
-        // KRunner), so the key only fires under GNOME. Activities shows every
-        // window across every app, not just the frontmost app's — that is
-        // MissionControl's contract, not AppExpose's, so AppExpose must not
-        // share this arm without its own promised single-app scope.
+        // GNOME's Activities and KWin's Overview both show all windows.
         NativeAction::MissionControl => {
-            if is_kde() {
+            if desktop == Desktop::Kde {
                 kwin_invoke_shortcut(action, "Overview");
             } else {
-                gnome_key_or_skip(action, &[], KeyCode::KEY_LEFTMETA);
+                press_key(&[], KeyCode::KEY_LEFTMETA);
             }
         }
-        // KWin's "Expose windows of current class" effect keeps the
-        // single-app scope. GNOME has no stock single-app window-exposé
-        // binding (Activities shows every app), so everywhere else skips
-        // rather than substitute the wrong scope.
-        NativeAction::AppExpose => {
-            if is_kde() {
-                kwin_invoke_shortcut(action, "ExposeClass");
-            } else {
-                tracing::debug!(
-                    action = action.label(),
-                    "no Linux equivalent — action skipped"
-                );
-            }
-        }
-        // KWin's show-desktop toggle on KDE; GNOME's default "Show desktop"
-        // keybinding otherwise.
+        NativeAction::AppExpose => kwin_invoke_shortcut(action, "ExposeClass"),
         NativeAction::ShowDesktop => {
-            if is_kde() {
+            if desktop == Desktop::Kde {
                 kwin_toggle_show_desktop(action);
             } else {
-                gnome_key_or_skip(action, &[KeyCode::KEY_LEFTMETA], KeyCode::KEY_D);
+                press_key(&[KeyCode::KEY_LEFTMETA], KeyCode::KEY_D);
             }
         }
-        // GNOME's default "Show Applications" keybinding.
-        NativeAction::LaunchpadShow => {
-            gnome_key_or_skip(action, &[KeyCode::KEY_LEFTMETA], KeyCode::KEY_A);
-        }
+        NativeAction::LaunchpadShow => press_key(&[KeyCode::KEY_LEFTMETA], KeyCode::KEY_A),
         // On KDE, drive KWin's D-Bus API directly; elsewhere press the
         // desktop's own workspace chord (see `desktop_switch_mods`), which is
         // also what KDE falls back to when the KWin call is not handled.
@@ -253,12 +278,6 @@ fn skip_unsupported_native(action: &Action) {
         action = action.label(),
         "no Linux equivalent — action skipped"
     );
-}
-
-/// Hyprland compositor session. Gate is the instance signature only —
-/// `XDG_CURRENT_DESKTOP` is logged for diagnostics and must not select the table.
-fn hyprland_session() -> bool {
-    hyprland_session_from_signature(std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok().as_deref())
 }
 
 fn hyprland_session_from_signature(signature: Option<&str>) -> bool {
@@ -459,29 +478,6 @@ fn resolve_allowlisted_under(name: &str, prefixes: &[&str]) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-/// Press `mods`+`key` under GNOME; log the existing "no Linux equivalent"
-/// skip everywhere else, since Super-based bindings vary by desktop.
-fn gnome_key_or_skip(action: &Action, mods: &[KeyCode], key: KeyCode) {
-    if is_gnome() {
-        press_key(mods, key);
-    } else {
-        tracing::debug!(
-            action = action.label(),
-            "no Linux equivalent — action skipped"
-        );
-    }
-}
-
-fn is_gnome() -> bool {
-    desktop_is_gnome(std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default())
-}
-
-/// The pure half of [`is_gnome`], taking the desktop string directly instead
-/// of reading it from the process environment — so tests can drive it
-/// without `std::env::set_var`, which cannot be scoped to just this test:
-/// the process environment is process-wide, and a private test-only mutex
-/// only serializes callers that take it, not every other reader (including
-/// `is_gnome` itself, called from unrelated code running concurrently).
 fn desktop_is_gnome(current_desktop: impl AsRef<str>) -> bool {
     current_desktop.as_ref().to_lowercase().contains("gnome")
 }
@@ -497,12 +493,8 @@ fn action_scroll(dx: i8, dy: i8) -> ScrollDelta {
     ScrollDelta::wheel_ticks(f64::from(dx) * 3.0, f64::from(dy) * 3.0)
 }
 
-/// Not implemented yet: unicode text has no uinput encoding without a keymap.
-pub(super) fn type_text(text: &str) {
-    tracing::warn!(
-        chars = text.chars().count(),
-        "TypeText injection is not implemented on Linux yet"
-    );
+pub(super) fn type_text(input: &str) {
+    text::write_and_wait(input);
 }
 
 pub(super) fn run_apple_script(_src: &str) {
@@ -1074,14 +1066,10 @@ fn sleep_system() {
     }
 }
 
-fn is_kde() -> bool {
-    current_desktop().is_some_and(|d| d.contains("kde"))
-}
-
 /// The KWin session bus, but only on KDE. KDE is identified by the XDG_CURRENT_DESKTOP
 /// environment variable
 fn kwin_bus() -> Option<&'static DbusConn> {
-    if !is_kde() {
+    if Desktop::current() != Desktop::Kde {
         return None;
     }
     SESSION_BUS.as_ref().or_else(|| {
@@ -2504,6 +2492,26 @@ printf '%s %s %s' "${0##*/}" "$1" "$2" > "${0%/*}/ran"
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn native_action_catalog_follows_the_session_that_executes_it() {
+        for (name, signature, expected) in [
+            ("ubuntu:gnome", None, [true, false, true, true]),
+            ("kde", None, [true, true, true, false]),
+            ("gnome", Some("instance"), [false, false, false, true]),
+            ("xfce", None, [false; 4]),
+        ] {
+            let catalog = super::Desktop::from_session(Some(name), signature).catalog();
+            let actions = [
+                super::Action::MissionControl,
+                super::Action::AppExpose,
+                super::Action::ShowDesktop,
+                super::Action::LaunchpadShow,
+            ];
+            assert_eq!(actions.map(|action| catalog.contains(&action)), expected);
+            assert!(catalog.contains(&super::Action::PreviousDesktop));
+        }
     }
 
     #[test]

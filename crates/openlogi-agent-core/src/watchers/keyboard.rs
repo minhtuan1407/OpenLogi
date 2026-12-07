@@ -194,7 +194,7 @@ fn dispatch_input(
         CapturedInput::ButtonDown(button) => {
             let binding = bindings.bindings.get(&button);
             if let Some(binding) = binding {
-                info!(button = %button, action = %binding.click_action().label(), "keyboard key → handling binding");
+                info!(button = %button, action = %binding.click_action().log_label(), "keyboard key → handling binding");
             } else {
                 debug!(?button, "keyboard key with no binding — ignored");
             }

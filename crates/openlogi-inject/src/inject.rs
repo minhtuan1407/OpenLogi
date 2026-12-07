@@ -399,6 +399,20 @@ fn run_workflow(steps: &[WorkflowStep]) {
     }
 }
 
+/// Actions the assignment pickers can offer on this host. The saved catalog
+/// stays portable when a profile moves to a different desktop.
+#[must_use]
+pub fn available_action_catalog() -> Vec<Action> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::available_action_catalog()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Action::catalog()
+    }
+}
+
 /// Synthesise the OS-level event for `action`.
 ///
 /// On macOS, key events are posted via `CGEventPost(kCGHIDEventTap, …)`
@@ -430,11 +444,11 @@ fn run_workflow(steps: &[WorkflowStep]) {
 /// `omarchy-menu toggle`, desktop switches run `hyprctl dispatch workspace`,
 /// and `LockScreen` runs `omarchy-system-lock` when available (never Super+L;
 /// the fallback is Super+Ctrl+L). Helpers run asynchronously with a bounded
-/// wait, then fall back to their compositor shortcut. Otherwise macOS-only
-/// window manager actions (`MissionControl`, `AppExpose`, `ShowDesktop`,
-/// `LaunchpadShow`) have no universal Linux equivalent and are silently skipped
-/// (debug-logged). `CustomShortcut` maps macOS `kVK_*` codes to Linux key codes;
-/// macOS Cmd maps to Ctrl.
+/// wait, then fall back to their compositor shortcut. GNOME and KDE implement
+/// their own overview and desktop actions. [`available_action_catalog`] omits
+/// actions the current desktop cannot execute. Standalone `TypeText` requests
+/// run in order on a bounded worker using the focused AT-SPI editor. Workflow
+/// text steps wait for their own edit. No text is put on the clipboard.
 ///
 /// On Windows, key and mouse events are synthesised via `SendInput`. The
 /// macOS window-manager actions map to their Windows equivalents (e.g.

@@ -6145,6 +6145,7 @@ dependencies = [
  "openlogi-device",
  "openlogi-fixture",
  "openlogi-hook",
+ "openlogi-inject",
  "openlogi-ipc",
  "openlogi-permissions",
  "openlogi-ui",
@@ -6304,6 +6305,7 @@ dependencies = [
 name = "openlogi-inject"
 version = "0.9.0"
 dependencies = [
+ "atspi",
  "block2 0.6.2",
  "core-foundation 0.10.0",
  "core-graphics 0.25.0",

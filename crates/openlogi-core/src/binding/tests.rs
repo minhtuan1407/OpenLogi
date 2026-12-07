@@ -19,6 +19,13 @@ struct RoundtripWrapper {
 // ── Catalog tests ─────────────────────────────────────────────────────────
 
 #[test]
+fn execution_logs_keep_typed_text_private() {
+    let action = Action::TypeText("private macro contents".into());
+    assert!(!action.log_label().contains("private macro contents"));
+    assert_eq!(Action::Copy.log_label(), Action::Copy.label());
+}
+
+#[test]
 fn catalog_has_at_least_29_entries() {
     let catalog = Action::catalog();
     assert!(
